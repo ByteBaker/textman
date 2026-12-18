@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,9 +31,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
@@ -97,6 +102,7 @@ private fun SmsEditor(address: String, body: String, requestedId: String?, onClo
     val writer = remember(address, body, requestedId, replyTo) { SmsWriter(app, replyTo) }
     var restore by rememberSaveable(address, body, requestedId) { mutableStateOf(requestedId) }
     var focusMessage by remember { mutableStateOf(false) }
+    var recipientFocused by remember { mutableStateOf(false) }
     var waitingId by rememberSaveable { mutableStateOf<String?>(null) }
     var sentAddress by rememberSaveable { mutableStateOf("") }
     var sentHash by rememberSaveable { mutableStateOf("") }
@@ -129,10 +135,16 @@ private fun SmsEditor(address: String, body: String, requestedId: String?, onClo
     }
     Column(if (onClose == null) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
         if (onClose != null) {
-            RecipientBar(writer, onClose, writer::toggleHistory, { focusMessage = true })
+            val access = rememberRecipientContactsAccess()
+            val name = rememberRecipientName(item?.recipient.orEmpty(), access.granted)
+            val focusManager = LocalFocusManager.current
+            RecipientBar(writer, name.takeUnless { recipientFocused }, onClose, writer::toggleHistory,
+                onFocusChanged = { recipientFocused = it }, onNext = { focusMessage = true })
             HorizontalDivider()
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                if (!writer.historyVisible && item?.status == SendStatus.DRAFT) RecipientSuggestions(item.recipient) {
+            Column(Modifier.weight(1f).fillMaxWidth().pointerInput(focusManager) {
+                detectTapGestures { if (recipientFocused) focusManager.clearFocus() }
+            }.verticalScroll(rememberScrollState())) {
+                if (recipientFocused && !writer.historyVisible && item?.status == SendStatus.DRAFT) RecipientSuggestions(item.recipient, access) {
                     writer.edit(item.copy(recipient = it.number))
                     focusMessage = true
                 }
@@ -175,7 +187,14 @@ private fun SmsEditor(address: String, body: String, requestedId: String?, onClo
 }
 
 @Composable
-private fun RecipientBar(writer: SmsWriter, onClose: () -> Unit, onHistory: () -> Unit, onNext: () -> Unit) {
+private fun RecipientBar(
+    writer: SmsWriter,
+    name: String?,
+    onClose: () -> Unit,
+    onHistory: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onNext: () -> Unit,
+) {
     val item = writer.entry
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -197,13 +216,23 @@ private fun RecipientBar(writer: SmsWriter, onClose: () -> Unit, onHistory: () -
     Row(Modifier.fillMaxWidth().padding(start = 16.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("To:", fontSize = 16.sp)
         BasicTextField(item?.recipient.orEmpty(), { value -> item?.let { writer.edit(it.copy(recipient = value)) } },
-            Modifier.weight(1f).padding(horizontal = 8.dp).focusRequester(focus), enabled = item?.status == SendStatus.DRAFT && !writer.busy,
+            Modifier.weight(1f).padding(horizontal = 8.dp).focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) },
+            enabled = item?.status == SendStatus.DRAFT && !writer.busy,
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
             keyboardActions = KeyboardActions(onNext = { if (item != null && MessagingActions.canReply(item.recipient)) onNext() }),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), decorationBox = { input ->
-                Box { if (item?.recipient.isNullOrEmpty()) Text("Type by name, number etc", fontSize = 16.sp,
-                    maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant); input() }
+                Box {
+                    if (name != null) {
+                        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Box(Modifier.alpha(0f)) { input() }
+                    } else {
+                        if (item?.recipient.isNullOrEmpty()) Text("Type by name, number etc", fontSize = 16.sp,
+                            maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        input()
+                    }
+                }
             })
         IconButton(enabled = item?.status == SendStatus.DRAFT && !writer.busy, onClick = pick) {
             Icon(Icons.Filled.Person, "Choose contact")

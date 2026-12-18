@@ -40,7 +40,7 @@ internal data class ContactBadge(
 )
 internal val LocalContacts = staticCompositionLocalOf<ContactDirectory?> { null }
 
-private fun Context.canReadContacts() =
+internal fun Context.canReadContacts() =
     checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
 /** Display matching accepts phone typography without turning a sender ID into a dialable number. */
@@ -68,7 +68,7 @@ internal fun Context.dialCountry(): String {
 internal fun e164(number: String, country: String): String? = PhoneNumberUtils.formatNumberToE164(number, country)
 
 // A national form is a candidate only if Android maps it back to the same full E.164 number.
-private fun nationalForm(international: String, country: String): String? = (1..3).asSequence()
+internal fun nationalForm(international: String, country: String): String? = (1..3).asSequence()
     .map { international.drop(1 + it) }
     .firstOrNull { it.length >= 7 && e164(it, country) == international }
 

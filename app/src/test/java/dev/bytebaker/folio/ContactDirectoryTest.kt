@@ -127,6 +127,7 @@ internal data class Person(
 internal class ContactProvider : ContentProvider() {
     @Volatile var people = emptyList<Person>()
     var beforeQuery: () -> Unit = {}
+    var matches: (Uri, Person) -> Boolean = { _, _ -> true }
     var rejectReverse = false
     var photoReads = 0
     val queries = java.util.concurrent.CopyOnWriteArrayList<Uri>()
@@ -137,7 +138,7 @@ internal class ContactProvider : ContentProvider() {
         if (rejectReverse && uri.pathSegments.first() == "phone_lookup") throw IllegalArgumentException("Optional reverse lookup unavailable")
         val columns = checkNotNull(projection)
         return MatrixCursor(columns).apply {
-            for (person in people) addRow(columns.map { column ->
+            for (person in people.filter { matches(uri, it) }) addRow(columns.map { column ->
                 when (column) {
                     Phone.DISPLAY_NAME -> person.name
                     PhoneLookup.NUMBER, Phone.NUMBER -> person.number

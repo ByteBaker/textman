@@ -14,12 +14,16 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.PhoneLookup
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
+import dev.bytebaker.folio.ContactProvider
 import dev.bytebaker.folio.MessagingActions
+import dev.bytebaker.folio.Person
 import dev.bytebaker.folio.smsBodySha256
 import org.junit.Assert.*
 import org.junit.Rule
@@ -30,6 +34,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.fakes.BaseCursor
+import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSubscriptionManager
 import java.util.Calendar
@@ -118,6 +123,46 @@ class SmsComposerTest {
             scenario.moveToState(Lifecycle.State.RESUMED)
             ui.onNodeWithText("Bob example").assertDoesNotExist()
             ui.onNodeWithText("Search contacts").assertIsDisplayed()
+            ui.onNode(hasSetTextAction()).performTextReplacement("9876")
+            ui.onNodeWithText("Search contacts").assertIsDisplayed()
+        }
+    }
+
+    @Test fun typingALocalNumberSuggestsAndShowsTheSavedNameWithoutChangingTheDestination() {
+        val number = "9876543210"
+        shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+        shadowOf(app.getSystemService(TelephonyManager::class.java)).setSimCountryIso("in")
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, ContactProvider().apply {
+            people = listOf(
+                Person(1, "Mira Rao", "+91 98765 43210", "+91$number"),
+                Person(2, "Different country", "+44 98765 43210", "+44$number"),
+            )
+            matches = { uri, person ->
+                when {
+                    uri == Phone.CONTENT_URI -> true
+                    uri.pathSegments.first() == PhoneLookup.CONTENT_FILTER_URI.lastPathSegment ->
+                        uri.lastPathSegment == number
+                    else -> person.normalized?.startsWith(uri.lastPathSegment.orEmpty()) == true
+                }
+            }
+        })
+        ActivityScenario.launch<SmsComposeActivity>(Intent(app, SmsComposeActivity::class.java)).use { scenario ->
+            ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Schedule SMS").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNode(hasSetTextAction()).performTextReplacement("9876")
+            ui.waitUntil(5_000) { ui.onAllNodesWithText("Mira Rao").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Different country").assertDoesNotExist()
+
+            ui.onNode(hasSetTextAction()).performTextReplacement(number)
+            ui.onRoot().performTouchInput { click(center) }
+            ui.waitUntil(5_000) { ui.onAllNodesWithText("Mira Rao").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Mira Rao").performClick()
+            ui.onNode(hasSetTextAction() and isFocused()).assertTextContains(number)
+            ui.onNodeWithText("Message...").performClick()
+            ui.onNode(hasSetTextAction() and isFocused()).performTextInput("Draft only")
+
+            scenario.moveToState(Lifecycle.State.STARTED)
+            transportIo.submit {}.get(5, TimeUnit.SECONDS)
+            SmsOutbox(app).use { assertEquals(number, it.drafts().single().recipient) }
         }
     }
 
