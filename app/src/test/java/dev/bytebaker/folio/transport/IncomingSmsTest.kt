@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.ClipDescription
@@ -155,7 +156,8 @@ class IncomingSmsTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_CONTACTS)
         val contacts = ContactProvider().apply { people = listOf(Person(5, "Mira", "+1 234", null)) }
         ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, contacts)
-        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val notices = shadowOf(manager)
         ReceivingProvider().use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9)))
@@ -166,6 +168,10 @@ class IncomingSmsTest {
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "OTP: ", "004281")))
             val otp = requireNotNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
             val card = requireNotNull(otp.contentView).apply(app, FrameLayout(app))
+            assertEquals(PrivateMessageNotifications.CHANNEL, regular.channelId)
+            assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel(regular.channelId).importance)
+            assertEquals(PrivateMessageNotifications.OTP_CHANNEL, otp.channelId)
+            assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(otp.channelId).importance)
             assertEquals("Mira", otp.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertEquals("Mira", card.findViewById<TextView>(R.id.otp_notification_sender).text.toString())
         }
@@ -175,6 +181,24 @@ class IncomingSmsTest {
         val business = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
         assertEquals("VK-EXAMPLEBANK-T", business.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertTrue(contacts.queries.isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [28, 34])
+    fun newOtpChannelInheritsAQuietSharedSmsChannel() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(
+            PrivateMessageNotifications.CHANNEL, "Incoming messages", NotificationManager.IMPORTANCE_LOW
+        ).apply { setSound(null, null) })
+
+        PrivateMessageNotifications.post(app, OtpArrival(SmsArrival(1, 2, "+1234", "OTP: 004281"), "004281"))
+
+        val otp = requireNotNull(shadowOf(manager).getNotification(PrivateMessageNotifications.OTP_ID))
+        assertEquals(PrivateMessageNotifications.OTP_CHANNEL, otp.channelId)
+        val channel = manager.getNotificationChannel(otp.channelId)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
+        assertNull(channel.sound)
     }
 
     @Test fun selectedSendersKeepAnAlertWithoutTheBodyOrOtp() {
@@ -194,6 +218,7 @@ class IncomingSmsTest {
         assertNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
         PrivateMessageNotifications.post(app, otp)
         val redacted = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+        assertEquals(PrivateMessageNotifications.CHANNEL, redacted.channelId)
         assertEquals("Message from Mira", redacted.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals("Open inbox to see", redacted.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertEquals("Open inbox to see", redacted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
@@ -307,15 +332,25 @@ class IncomingSmsTest {
             val parent = FrameLayout(app)
             val collapsed = requireNotNull(otp.contentView).apply(app, parent)
             val expanded = requireNotNull(otp.bigContentView).apply(app, parent)
-            for (view in listOf(collapsed, expanded)) {
+            val headsUp = requireNotNull(otp.headsUpContentView).apply(app, parent)
+            for (view in listOf(collapsed, expanded, headsUp)) {
                 val sender = view.findViewById<TextView>(R.id.otp_notification_sender)
                 assertEquals(View.VISIBLE, sender.visibility)
                 assertEquals("+1234", sender.text.toString())
+                assertTrue(view.findViewById<Button>(R.id.otp_notification_copy).hasOnClickListeners())
+                assertTrue(view.findViewById<Button>(R.id.otp_notification_delete).hasOnClickListeners())
+            }
+            for (view in listOf(collapsed, headsUp)) {
+                val code = view.findViewById<TextView>(R.id.otp_notification_code)
+                assertEquals(View.VISIBLE, code.visibility)
+                assertEquals("004281", code.text.toString())
+                assertEquals(View.GONE, view.findViewById<TextView>(R.id.otp_notification_message).visibility)
             }
             val number = collapsed.findViewById<TextView>(R.id.otp_notification_code)
-            assertEquals("004281", number.text.toString())
             assertTrue(number.textSize > expanded.findViewById<TextView>(R.id.otp_notification_message).textSize)
-            assertEquals(View.GONE, collapsed.findViewById<TextView>(R.id.otp_notification_message).visibility)
+            val expandedCode = expanded.findViewById<TextView>(R.id.otp_notification_code)
+            assertEquals(View.GONE, expandedCode.visibility)
+            assertTrue(expandedCode.text.isNullOrEmpty())
             val message = expanded.findViewById<TextView>(R.id.otp_notification_message)
             assertEquals(View.VISIBLE, message.visibility)
             assertEquals(body, message.text.toString())
@@ -329,7 +364,7 @@ class IncomingSmsTest {
             assertTrue(copyButton.textSize < number.textSize && deleteButton.textSize < number.textSize)
             assertEquals("Copy OTP", copyButton.contentDescription)
             assertEquals("Delete message", deleteButton.contentDescription)
-            assertTrue(copyButton.performClick())
+            assertTrue(headsUp.findViewById<Button>(R.id.otp_notification_copy).performClick())
             val click = requireNotNull(shadowOf(app).nextStartedActivity)
             assertEquals(ComponentName(app, CopyOtpActivity::class.java), click.component)
             assertFalse(app.packageManager.getActivityInfo(requireNotNull(click.component), 0).exported)

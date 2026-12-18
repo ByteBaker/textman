@@ -23,6 +23,7 @@ internal data class OtpArrival(val sms: SmsArrival, val code: String)
 
 internal object PrivateMessageNotifications {
     internal const val CHANNEL = "received_messages"
+    internal const val OTP_CHANNEL = "verification_codes"
     internal const val ID = 610
     internal const val OTP_ID = 611
     private const val MESSAGE_KEY = "message_key"
@@ -53,13 +54,10 @@ internal object PrivateMessageNotifications {
 
     private fun buildNotice(context: Context, manager: NotificationManager, sms: SmsArrival?, visibleSms: SmsArrival?,
         visibleOtp: OtpArrival?, sender: String?, key: String?, hidePreview: Boolean): Notification {
-        val channel = NotificationChannel(CHANNEL, "Incoming messages", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        }
-        manager.createNotificationChannel(channel)
+        val channel = notificationChannel(manager, otp = visibleOtp != null)
         val openInbox = PendingIntent.getActivity(context, ID, Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notice = Notification.Builder(context, CHANNEL)
+        val notice = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(openInbox)
@@ -89,13 +87,16 @@ internal object PrivateMessageNotifications {
                 smsNoticeIntent(context, visibleOtp.sms, CopyOtpActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             val delete = PendingIntent.getBroadcast(context, OTP_ID,
                 smsNoticeIntent(context, visibleOtp.sms, DeleteNotifiedOtpReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
-            val compact = RemoteViews(context.packageName, R.layout.notification_otp).apply {
+            val card = RemoteViews(context.packageName, R.layout.notification_otp).apply {
                 setTextViewText(R.id.otp_notification_sender, sender)
-                setTextViewText(R.id.otp_notification_code, visibleOtp.code)
                 setOnClickPendingIntent(R.id.otp_notification_copy, copy)
                 setOnClickPendingIntent(R.id.otp_notification_delete, delete)
             }
-            val expanded = RemoteViews(compact).apply {
+            val compact = RemoteViews(card).apply {
+                setTextViewText(R.id.otp_notification_code, visibleOtp.code)
+            }
+            val expanded = RemoteViews(card).apply {
+                setViewVisibility(R.id.otp_notification_code, View.GONE)
                 setTextViewText(R.id.otp_notification_message, visibleOtp.sms.body)
                 setViewVisibility(R.id.otp_notification_message, View.VISIBLE)
             }
@@ -108,6 +109,28 @@ internal object PrivateMessageNotifications {
                 .setTimeoutAfter(5 * 60_000L)
         }
         return notice.build()
+    }
+
+    private fun notificationChannel(manager: NotificationManager, otp: Boolean): String {
+        val id = if (otp) OTP_CHANNEL else CHANNEL
+        if (manager.getNotificationChannel(id) != null) return id
+        val previous = if (otp) manager.getNotificationChannel(CHANNEL) else null
+        // OTPs used the shared SMS channel before they had a category of their own.
+        val importance = when {
+            !otp -> NotificationManager.IMPORTANCE_DEFAULT
+            previous != null && (previous.importance < NotificationManager.IMPORTANCE_DEFAULT ||
+                (Build.VERSION.SDK_INT >= 29 && previous.hasUserSetImportance())) -> previous.importance
+            else -> NotificationManager.IMPORTANCE_HIGH
+        }
+        manager.createNotificationChannel(NotificationChannel(id, if (otp) "OTP alerts" else "Incoming messages", importance).apply {
+            lockscreenVisibility = if (otp) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE
+            if (previous != null) {
+                setSound(previous.sound, previous.audioAttributes)
+                vibrationPattern = previous.vibrationPattern
+                enableVibration(previous.shouldVibrate())
+            }
+        })
+        return id
     }
 
     private fun action(label: String, intent: PendingIntent): Notification.Action =

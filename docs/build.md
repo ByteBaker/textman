@@ -215,12 +215,14 @@ adb install -r app/build/outputs/apk/transport/app-transport.apk
    A promotional SMS must be stored silently.
    Save the test sender as a contact and grant TextMan Contacts access. A regular
    alert should show the saved name and preview. **Mark as read** should update
-   the SMS provider. **Delete** should ask for confirmation. On an unlocked
-   phone, an OTP alert should show the sender, code, **Copy** and **Delete**.
-   Expand it to see the body. Copy should preserve the leading zeros and Delete
-   should remove only that OTP without a prompt. The OTP alert stays hidden
-   on the lock screen. Denying notification permission must still allow incoming
-   SMS to be stored.
+   the SMS provider. **Delete** should ask for confirmation. With the phone
+   unlocked and another app open, receive a test OTP. The **OTP alerts**
+   notification category should pop up with the sender, code, **Copy** and
+   **Delete** when Android allows pop-ups. In the expanded shade, check that the
+   full message appears without the separate code line. Copy should preserve
+   leading zeros and Delete should remove only that OTP without a prompt. The
+   OTP alert stays hidden on the lock screen. Denying notification permission
+   must still allow incoming SMS to be stored.
 4. In **More options → Settings → Inbox Cleanup → Clean up OTPs**, add synthetic
    OTPs of different ages, a message that mentions OTP without giving a code, a
    starred OTP, and an archived OTP. The review should show only the eligible
