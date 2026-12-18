@@ -1,0 +1,21 @@
+<!-- Fictional senders, account suffixes and messages for layout checks. -->
+<smses count="18">
+  <sms address="VK-EXAMPLEBANK-T" date="1797301290000" type="1" read="0" body="INR 1,240.50 debited from A/c XX0019. Ref 654321. See https://example.invalid/statement for the entry." />
+  <sms address="JD-CITYCOOP-T" date="1797301213000" type="1" read="1" body="INR 5,000 credited to account XX4021. राशि प्राप्त हुई। Your updated balance is available in the app." />
+  <sms address="+91 00000 00001" date="1797301136000" type="1" read="0" body="Payment received for booking EX2026. Your receipt and itinerary are at https://example.invalid/travel/0147." />
+  <sms address="AX-ELECTRIC-T" date="1797301059000" type="1" read="1" body="आपका बिजली बिल ₹2,450 है। Bill due on 20 December. Visit https://example.invalid/bill to review." />
+  <sms address="AD-METROCARD-T" date="1797300982000" type="1" read="0" body="INR 1,240.50 debited from A/c XX0019. Ref 654321. See https://example.invalid/statement for the entry." />
+  <sms address="CP-NORTHBANK-T" date="1797300905000" type="1" read="1" body="INR 5,000 credited to account XX4021. राशि प्राप्त हुई। Your updated balance is available in the app." />
+  <sms address="शहर बैंक" date="1797300828000" type="1" read="0" body="Payment received for booking EX2026. Your receipt and itinerary are at https://example.invalid/travel/0147." />
+  <sms address="EX-SYNTHETIC-T" date="1797300751000" type="1" read="1" body="आपका बिजली बिल ₹2,450 है। Bill due on 20 December. Visit https://example.invalid/bill to review." />
+  <sms address="BX-RAILPAY-T" date="1797300674000" type="1" read="0" body="INR 1,240.50 debited from A/c XX0019. Ref 654321. See https://example.invalid/statement for the entry." />
+  <sms address="+44 07700 900123" date="1797300597000" type="1" read="1" body="INR 5,000 credited to account XX4021. राशि प्राप्त हुई। Your updated balance is available in the app." />
+  <sms address="JM-CARDALERT-T" date="1797300520000" type="1" read="0" body="Payment received for booking EX2026. Your receipt and itinerary are at https://example.invalid/travel/0147." />
+  <sms address="VM-RECEIPT-T" date="1797300443000" type="1" read="1" body="आपका बिजली बिल ₹2,450 है। Bill due on 20 December. Visit https://example.invalid/bill to review." />
+  <sms address="TX-OFFICE-T" date="1797300366000" type="1" read="0" body="INR 1,240.50 debited from A/c XX0019. Ref 654321. See https://example.invalid/statement for the entry." />
+  <sms address="AD-PAYTEST-T" date="1797300289000" type="1" read="1" body="INR 5,000 credited to account XX4021. राशि प्राप्त हुई। Your updated balance is available in the app." />
+  <sms address="JE-WESTBANK-T" date="1797300212000" type="1" read="0" body="Payment received for booking EX2026. Your receipt and itinerary are at https://example.invalid/travel/0147." />
+  <sms address="VD-MERCHANT-T" date="1797300135000" type="1" read="1" body="आपका बिजली बिल ₹2,450 है। Bill due on 20 December. Visit https://example.invalid/bill to review." />
+  <sms address="VM-INVOICE-T" date="1797300058000" type="1" read="0" body="INR 1,240.50 debited from A/c XX0019. Ref 654321. See https://example.invalid/statement for the entry." />
+  <sms address="QX-TESTBANK-T" date="1797299981000" type="1" read="1" body="INR 5,000 credited to account XX4021. राशि प्राप्त हुई। Your updated balance is available in the app." />
+</smses>

@@ -1,0 +1,192 @@
+package dev.bytebaker.folio
+
+import android.Manifest
+import android.app.Activity
+import android.app.role.RoleManager
+import android.content.Intent
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Telephony.Sms
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModelProvider
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
+
+// Android attaches the provider once per process. Robolectric shares static path caches across tests.
+internal fun attachBackupProvider(context: Context) {
+    val info = context.packageManager.resolveContentProvider("${context.packageName}.backups", PackageManager.GET_META_DATA)
+    BackupFileProvider().attachInfo(context, requireNotNull(info))
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xhdpi")
+class SmsBackupTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private fun visible(text: String) {
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun settingsSavesAndSharesOnlyTheConfirmedVersionThenRestoresMissingMessages() {
+        val app = ui.activity.application
+        attachBackupProvider(app)
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Home", "Café ☕\nMeet at 8", 600, Sms.MESSAGE_TYPE_INBOX, 0, locked = 1, sent = 530)
+            provider.add(2, "Home", "OK", 700, Sms.MESSAGE_TYPE_SENT, 1)
+            provider.add(3, "Home", "Unsent", 800, Sms.MESSAGE_TYPE_OUTBOX, 1)
+            visible("Allow SMS access")
+            shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+            val roles = shadowOf(app.getSystemService(RoleManager::class.java))
+            roles.addAvailableRole(RoleManager.ROLE_SMS)
+            ui.onNodeWithText("Allow SMS access").performClick()
+            visible("Home")
+            ui.onNodeWithContentDescription("More options").performClick()
+            ui.onNodeWithText("Settings").performClick()
+            ui.onNodeWithText("Backup & restore").performClick()
+            visible("No backup yet")
+            ui.waitUntil(5_000) { ui.onAllNodes(hasText("Back up now") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Back up now").performClick()
+            visible("Backup saved")
+            visible("· 2 messages")
+            ui.activityRule.scenario.recreate()
+            visible("· 2 messages")
+            ui.runOnIdle { assertFalse(ViewModelProvider(ui.activity)[InboxModel::class.java].archiveLock.enabled) }
+            ui.onNodeWithText("Share backup").performClick()
+            ui.onNodeWithText("Cancel").performClick()
+            assertNull(shadowOf(ui.activity).nextStartedActivity)
+            ui.onNodeWithText("Share backup").performClick()
+            ui.onNodeWithText("Share").performClick()
+            ui.waitUntil(10_000) {
+                ui.onAllNodesWithText("Couldn’t share this backup.").fetchSemanticsNodes().isNotEmpty() ||
+                    shadowOf(ui.activity).peekNextStartedActivity() != null
+            }
+            ui.onNodeWithText("Couldn’t share this backup.").assertDoesNotExist()
+            val chooser = shadowOf(ui.activity).nextStartedActivity
+            assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+            val send = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
+            assertEquals(Intent.ACTION_SEND, send.action)
+            val uri = requireNotNull(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+            assertTrue(requireNotNull(uri.lastPathSegment).matches(Regex("TextMan-.+\\.folio")))
+            assertEquals("TextMan SMS backup", send.clipData?.description?.label)
+            assertEquals(uri, send.clipData?.getItemAt(0)?.uri)
+            assertEquals("${app.packageName}.backups", uri.authority)
+            requireNotNull(app.contentResolver.openInputStream(uri)).use {
+                assertEquals("Folio SMS 1", DataInputStream(it).readUTF())
+            }
+            assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals(0, send.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            val store = SmsBackup(app)
+            val original = runBlocking { store.preview(uri).use { it.info } }
+            assertEquals(2, original.count)
+            assertThrows(IllegalArgumentException::class.java) {
+                FileProvider.getUriForFile(app, requireNotNull(uri.authority), File(app.noBackupFilesDir, "messages.folio"))
+            }
+            provider.delete(Sms.CONTENT_URI, "_id = 1", null)
+            ui.onNodeWithText("Restore last backup").performClick()
+            visible("Restore to this phone?")
+            ui.onNodeWithText("Restore").assertIsNotEnabled()
+            ui.onNodeWithText("Cancel").performClick()
+            assertEquals(1, PhoneSmsStore(app).read().size)
+            ui.onNodeWithText("Restore from file").performClick()
+            ui.runOnIdle {
+                val activity = shadowOf(ui.activity)
+                val picker = activity.nextStartedActivityForResult.intent
+                assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.action)
+                activity.receiveResult(picker, Activity.RESULT_OK, Intent().setData(uri))
+            }
+            visible("Restore to this phone?")
+            ui.onNodeWithText("Choose default SMS app").performClick()
+            ui.runOnIdle {
+                val activity = shadowOf(ui.activity)
+                val request = activity.nextStartedActivityForResult.intent
+                roles.addHeldRole(RoleManager.ROLE_SMS)
+                activity.receiveResult(request, Activity.RESULT_OK, null)
+            }
+            assertEquals(1, PhoneSmsStore(app).read().size)
+            ui.onNodeWithText("Restore").performClick()
+            visible("1 restored · 1 already present · 0 remaining")
+            val restored = PhoneSmsStore(app).read().single { !it.outgoing }
+            assertEquals("Café ☕\nMeet at 8", restored.body)
+            assertTrue(restored.unread)
+            provider.query(Sms.CONTENT_URI, arrayOf(Sms.LOCKED, Sms.DATE_SENT, Sms.SEEN), "_id = ?",
+                arrayOf(restored.id.toString()), null).use {
+                assertTrue(it.moveToNext())
+                assertEquals(listOf(1, 530, 1), (0..2).map(it::getInt))
+            }
+            provider.add(25, "Later", "Private", 1200, 1, 1)
+            runBlocking {
+                assertEquals(3, store.create().count)
+                store.preview(uri).use { assertEquals(original, it.info) }
+            }
+        }
+    }
+
+    @Test fun restorePreservesRepeatedTextsAndExistingFlagsAcrossRetryAndRejectsDamagedFiles() {
+        val app = ui.activity.application
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        val roles = shadowOf(app.getSystemService(RoleManager::class.java))
+        val store = SmsBackup(app)
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Bank", "Same", 1, 1, 0, locked = 1)
+            provider.add(2, "Bank", "Same", 1, 1, 1)
+            provider.add(3, "Bank", "Third", 2, 1, 1)
+            provider.add(4, "Bank", "Delayed", 300, 1, 1, sent = 100)
+            provider.add(5, "Bank", "Delayed", 300, 1, 1, sent = 200)
+            val info = runBlocking { store.create() }
+            provider.delete(Sms.CONTENT_URI, "_id NOT IN (2, 5)", null)
+            val file = File(app.noBackupFilesDir, "messages.folio")
+            val original = file.readBytes()
+            val uri = Uri.parse("content://files/received.folio")
+            val resolver = shadowOf(app.contentResolver)
+            resolver.registerInputStream(uri, ByteArrayInputStream(original.copyOf(original.size - 1)))
+            assertThrows(Exception::class.java) { runBlocking { store.preview(uri) } }
+            resolver.registerInputStream(uri, ByteArrayInputStream(original))
+            val preview = runBlocking { store.preview(uri) }
+            preview.use {
+                resolver.registerInputStream(uri, ByteArrayInputStream(byteArrayOf()))
+                assertThrows(IllegalStateException::class.java) { runBlocking { store.restore(preview) } }
+                assertEquals(2, PhoneSmsStore(app).read().size)
+                roles.addHeldRole(RoleManager.ROLE_SMS)
+                runBlocking {
+                    provider.insertsRemaining = 1
+                    assertEquals(RestoreResult(1, 1, 3), store.restore(preview))
+                    provider.insertsRemaining = Int.MAX_VALUE
+                    assertEquals(RestoreResult(2, 3, 0), store.restore(preview))
+                    assertEquals(RestoreResult(0, 5, 0), store.restore(preview))
+                }
+                provider.query(Sms.CONTENT_URI, arrayOf(Sms.DATE_SENT), "body = ?", arrayOf("Delayed"), Sms.DATE_SENT).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(100L, cursor.getLong(0))
+                    assertTrue(cursor.moveToNext())
+                    assertEquals(200L, cursor.getLong(0))
+                }
+                provider.query(Sms.CONTENT_URI, arrayOf(Sms.LOCKED, Sms.READ), "body = ?", arrayOf("Same"), "_id").use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0, cursor.getInt(0))
+                    assertEquals(1, cursor.getInt(1))
+                    assertTrue(cursor.moveToNext())
+                    assertEquals(1, cursor.getInt(0))
+                }
+            }
+            provider.delete(Sms.CONTENT_URI, "_id > 0", null)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.create() } }
+            assertEquals(info, runBlocking { store.latest() })
+            assertArrayEquals(original, file.readBytes())
+        }
+    }
+}

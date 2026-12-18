@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">TextMan</string>
+    <string name="draft_saved_action">Open %1$s to review and send.</string>
+    <color name="textman_icon_background">#FFF8E8</color>
+    <color name="folio_launch">#25342D</color>
+    <style name="Theme.Folio" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/folio_launch</item>
+        <item name="android:statusBarColor">@color/folio_launch</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

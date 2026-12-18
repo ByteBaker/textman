@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fictional messages. Times are milliseconds since the Unix epoch. -->
+<smses count="13">
+  <sms address="Mira" date="1797300000000" type="1" read="1" body="There’s a new bookshop near the park."/>
+  <sms address="Mira" date="1797300120000" type="2" read="1" body="The one with the blue door?"/>
+  <sms address="Mira" date="1797302160000" type="1" read="0" body="Yes! Meet me there at six?"/>
+  <sms address="River Bank" date="1797301860000" type="1" read="0" body="A/c XX4218 debited by ₹840 via UPI. Save 10% off your next order."/>
+  <sms address="Paper Plane" date="1797300600000" type="1" read="1" body="Get 25% off notebooks this weekend. Use code PAPER."/>
+  <sms address="Amma" date="1797300300000" type="1" read="0" body="चाय पिएँ? ☕"/>
+  <sms address="City Power" date="1797299700000" type="1" read="1" body="Your electricity bill of ₹1,250 is due on 20 Dec."/>
+  <sms address="Sky Rail" date="1797298200000" type="1" read="1" body="Booking confirmed. PNR 7462810931. Bengaluru to Mysuru, 18 Dec at 07:15."/>
+  <sms address="Arjun" date="1797228000000" type="1" read="1" body="I paid ₹840 for dinner. See you at 7?"/>
+  <sms address="Clay Studio" date="1797226200000" type="1" read="1" body="Flash sale on pottery workshops. Bring a friend this Sunday."/>
+  <sms address="River Bank" date="1797224400000" type="1" read="1" body="INR 1,200 credited to your account."/>
+  <sms address="City Power" date="1797219600000" type="1" read="1" body="Your verification code is 004281. Payment of ₹2,500. Ref 987654."/>
+  <sms address="River Bank" date="1797219000000" type="1" read="0" body="Exclusive offer: get 20% off concert tickets."/>
+</smses>

@@ -1,0 +1,726 @@
+package dev.bytebaker.folio
+
+import android.app.Activity
+import android.widget.Toast
+import android.view.WindowManager
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.text.format.DateUtils
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import uniffi.organizer.Mailbox
+import uniffi.organizer.Category
+import uniffi.organizer.Row as InboxRow
+
+private val messageFolders = Category.entries + listOf(null) // Starred spans all categories.
+private val settingsPageSaver = Saver<SettingsPage?, String>(
+    save = { it?.name.orEmpty() },
+    restore = { saved ->
+        if (saved == "MESSAGE_RULES" || saved == "Message rules") SettingsPage.INBOX_CLEANUP
+        else when (saved) {
+            "GENERAL", "LAUNCH_FOLDER" -> SettingsPage.PERMISSIONS
+            "SWIPE_ACTIONS" -> SettingsPage.ROOT
+            else -> SettingsPage.entries.firstOrNull { it.name == saved || it.title == saved }
+        }
+    },
+)
+
+val Category.label get() = name.lowercase().replaceFirstChar { it.uppercase() }
+
+@Composable
+internal fun Folio(model: InboxModel, appearance: AppearanceStore, activity: Activity) {
+    var settings by rememberSaveable(stateSaver = settingsPageSaver) { mutableStateOf<SettingsPage?>(null) }
+    var backupRequest by rememberSaveable { mutableIntStateOf(0) }
+    val inboxState = key(model.source, if (model.source == InboxSource.BACKUP) backupRequest else 0) {
+        rememberSaveableStateHolder()
+    }
+    var searchOrigin by remember(model.source, backupRequest) { mutableStateOf<Filters?>(null) }
+    LaunchedEffect(model.filters.mailbox, model.archiveLock.enabled) {
+        if (searchOrigin?.mailbox == Mailbox.ARCHIVE && model.archiveLock.enabled && model.filters.mailbox != Mailbox.ARCHIVE) {
+            searchOrigin = null
+        }
+    }
+    val openArchive = rememberArchiveOpener(model.archiveLock, model::openArchive)
+    val archiveVisible = model.archiveLock.enabled && model.filters.mailbox == Mailbox.ARCHIVE
+    DisposableEffect(activity, archiveVisible) {
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        val wasSecure = activity.window.attributes.flags and flag != 0
+        if (archiveVisible) activity.window.addFlags(flag)
+        onDispose { if (archiveVisible && !wasSecure) activity.window.clearFlags(flag) }
+    }
+    var permissionDenied by rememberSaveable { mutableStateOf(false) }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.load(uri, onOpened = {
+            settings = null; backupRequest++
+        })
+    }
+    fun openFile() = file.launch(arrayOf("text/xml", "application/xml", "application/octet-stream"))
+    val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionDenied = !granted
+        model.openPhone()
+    }
+    fun usePhone() {
+        when {
+            model.canReadPhone() -> model.openPhone()
+            permissionDenied && !activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS) -> {
+                activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", activity.packageName, null)))
+            }
+            else -> smsPermission.launch(Manifest.permission.READ_SMS)
+        }
+    }
+    FolioTheme(appearance) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).imePadding()) {
+                Spacer(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                    .windowInsetsTopHeight(WindowInsets.safeDrawing))
+                val conversation = model.conversation
+                val page = settings
+                when {
+                    page == SettingsPage.THEME -> AppearanceScreen(appearance) { settings = SettingsPage.ROOT }
+                    (page == SettingsPage.OTP_REVIEW || page == SettingsPage.BUSINESS_REVIEW) && model.source == InboxSource.PHONE ->
+                        SmsCleanupReview(model, otpOnly = page == SettingsPage.OTP_REVIEW) { settings = SettingsPage.INBOX_CLEANUP }
+                    page != null -> OrganizerSettings(
+                        if (page == SettingsPage.OTP_REVIEW || page == SettingsPage.BUSINESS_REVIEW) SettingsPage.INBOX_CLEANUP else page,
+                        appearance, model, ::openFile, onPage = { settings = it })
+                    conversation != null -> ThreadScreen(model, conversation)
+                    else -> inboxState.SaveableStateProvider("inbox") { InboxScreen(model, ::usePhone, ::openFile,
+                        searchOrigin = searchOrigin, setSearchOrigin = { searchOrigin = it },
+                        needsSettings = permissionDenied && !activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS),
+                        onSettings = { settings = SettingsPage.ROOT }, openArchive = openArchive) }
+                }
+            }
+        }
+        if (model.invalidFile) {
+            AlertDialog(
+                onDismissRequest = { model.invalidFile = false },
+                title = { Text("Couldn’t open this backup") },
+                text = { Text("Choose an uncompressed SMS Backup & Restore XML file with sent or received texts, up to 8 MiB and 10,000 records. Your inbox hasn’t changed.") },
+                confirmButton = { TextButton(onClick = { model.invalidFile = false }) { Text("OK") } },
+            )
+        }
+        model.smsDeleteRequest?.let { SmsDeleteDialog(model, it) }
+    }
+}
+
+private val composeButtonSize = 56.dp
+private val composeClearance = 102.dp
+
+@Composable
+private fun InboxScreen(model: InboxModel,
+    usePhone: () -> Unit, openFile: () -> Unit, needsSettings: Boolean, searchOrigin: Filters?,
+    setSearchOrigin: (Filters?) -> Unit, onSettings: () -> Unit, openArchive: () -> Unit) {
+    val searching = searchOrigin != null || model.filters.query.isNotEmpty()
+    val archiveSearch = searchOrigin?.mailbox == Mailbox.ARCHIVE && model.archiveLock.enabled
+    val selectionRevision = model.inboxRevision
+    var menu by remember(model.source, model.filters) { mutableStateOf(false) }
+    var markAll by remember(model.source, model.filters.mailbox, selectionRevision) { mutableStateOf(false) }
+    var selected by remember(model.source, model.filters, selectionRevision) { mutableStateOf(emptySet<Long>()) }
+    var moving by remember(model.source, model.filters, selectionRevision) { mutableStateOf<Set<Long>?>(null) }
+    var archiving by remember(model.source, model.filters, selectionRevision) { mutableStateOf(false) }
+    val filter = model.filters
+    fun selectedAddresses() = model.rows.filter { it.matchId in selected }.map { it.address }.toSet()
+    val setup = model.source == InboxSource.SETUP
+    val backup = model.source == InboxSource.BACKUP
+    val global = filter.mailbox != null || (filter.category == null && !filter.starred)
+    fun closeSearch() {
+        model.filter(searchOrigin ?: Filters())
+        setSearchOrigin(null)
+    }
+    fun closePage() {
+        when {
+            selected.isNotEmpty() -> selected = emptySet()
+            searching -> closeSearch()
+            global -> model.filter(Filters())
+        }
+    }
+    BackHandler(selected.isNotEmpty() || searching || global) { closePage() }
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val host = LocalActivity.current as? MainActivity
+    val contactsAllowed = LocalContacts.current?.allowed == true
+    val viewportReady = !model.loading && !model.rowsPending
+    val completeRows = viewportReady && !model.loadingHistory
+    var firstViewportShown by remember(model.source) { mutableStateOf(false) }
+    if (viewportReady && !firstViewportShown) SideEffect { firstViewportShown = true }
+    val showFolders = !setup && !global && !searching
+    val requestedPage = messageFolders.indexOf(filter.category)
+    val pager = if (showFolders) rememberPagerState(initialPage = requestedPage) { messageFolders.size } else null
+    if (pager != null) {
+        LaunchedEffect(pager, requestedPage) {
+            if (pager.currentPage != requestedPage || pager.settledPage != requestedPage) pager.scrollToPage(requestedPage)
+            // A tap or startup selection can supersede a fling before its final frame is observed.
+            val settled = snapshotFlow { pager.settledPage }.first { it != requestedPage }
+            val active = model.filters
+            if (active.category == messageFolders[requestedPage] && active.mailbox == null && active.query.isEmpty()) {
+                model.filter(active.forFolder(messageFolders[settled]))
+            }
+        }
+    }
+    fun selectFolder(index: Int) {
+        pager?.requestScrollToPage(index)
+        model.filter(filter.forFolder(messageFolders[index]))
+    }
+    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = if (global || searching || selected.isNotEmpty()) 0.dp else 16.dp,
+            end = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            when {
+                selected.isNotEmpty() -> {
+                    IconButton(onClick = ::closePage) { Icon(Icons.Default.Close, "Cancel selection") }
+                    val unit = if (filter.starred) {
+                        if (selected.size == 1) "message" else "messages"
+                    } else if (selected.size == 1) "conversation" else "conversations"
+                    Text("${selected.size} $unit", Modifier.weight(1f), fontSize = 18.sp)
+                    if (model.source == InboxSource.PHONE) {
+                        IconButton(enabled = completeRows, onClick = { model.reviewFolderDeletion(selected, selectionRevision) }) {
+                            Icon(Icons.Default.Delete, "Delete")
+                        }
+                    }
+                }
+                searching -> {
+                    IconButton(onClick = ::closeSearch) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") }
+                    val focus = remember { FocusRequester() }
+                    BasicTextField(value = filter.query, onValueChange = {
+                        model.filter(when {
+                            archiveSearch -> checkNotNull(searchOrigin).copy(query = it)
+                            it.isEmpty() -> searchOrigin ?: Filters()
+                            else -> Filters(category = null, query = it)
+                        })
+                    }, singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                        modifier = Modifier.weight(1f).focusRequester(focus), decorationBox = { input ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (filter.query.isEmpty()) Text("Search by name, number, keyword etc.", maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                                input()
+                            }
+                        })
+                    if (filter.query.isNotEmpty()) IconButton(onClick = { model.filter(searchOrigin ?: Filters()) }) {
+                        Icon(Icons.Default.Close, "Clear search")
+                    }
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                }
+                else -> {
+                    if (global) IconButton(onClick = ::closePage) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to inbox") }
+                    val title = when {
+                        backup -> "Backup"
+                        global -> filter.mailbox?.label ?: "All Messages"
+                        else -> "Messages"
+                    }
+                    if (setup) Spacer(Modifier.weight(1f))
+                    else Text(title, Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Medium)
+                    if (!setup) IconButton(onClick = { setSearchOrigin(filter) }) { Icon(Icons.Default.Search, "Search Messages") }
+                }
+            }
+            if (!searching) Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (selected.isNotEmpty()) {
+                        val allSelected = completeRows && selected.size == model.rows.size
+                        DropdownMenuItem(text = { Text(if (allSelected) "Deselect all" else "Select all") }, enabled = completeRows, onClick = {
+                            menu = false
+                            selected = if (allSelected) emptySet() else model.rows.mapTo(mutableSetOf()) { it.matchId }
+                        })
+                        if (filter.starred) {
+                            DropdownMenuItem(text = { Text("Remove star") }, onClick = {
+                                menu = false; model.unstarMessages(selected, selectionRevision); selected = emptySet()
+                            })
+                        } else {
+                            for (read in listOf(true, false)) {
+                                DropdownMenuItem(text = { Text(if (read) "Mark as read" else "Mark as unread") }, enabled = completeRows,
+                                    onClick = { menu = false; model.setRowsRead(selected, read, selectionRevision); selected = emptySet() })
+                            }
+                            DropdownMenuItem(text = { Text("Move to") }, onClick = { menu = false; moving = selected })
+                            if (filter.mailbox != Mailbox.ARCHIVE) DropdownMenuItem(text = { Text("Archive") },
+                                onClick = { menu = false; archiving = true })
+                            if (filter.mailbox != null) DropdownMenuItem(text = { Text("Move to Inbox") }, onClick = {
+                                menu = false; model.setMailbox(selectedAddresses(), null, selectionRevision); selected = emptySet()
+                            })
+                        }
+                        if (model.source == InboxSource.PHONE) {
+                            DropdownMenuItem(text = { Text("Block") }, enabled = completeRows, onClick = {
+                                menu = false
+                                model.setMailbox(selectedAddresses(), Mailbox.BLOCKED, selectionRevision)
+                                selected = emptySet()
+                            })
+                        }
+                    } else {
+                        if (!setup) {
+                            DropdownMenuItem(text = { Text("Unread only") }, trailingIcon = {
+                                Checkbox(checked = filter.unread, onCheckedChange = null)
+                            }, onClick = { menu = false; model.filter(filter.copy(unread = !filter.unread)) })
+                            DropdownMenuItem(text = { Text("Mark All As Read") }, onClick = { menu = false; markAll = true })
+                            if (!backup) DropdownMenuItem(text = { Text("Refresh Messages") },
+                                onClick = { menu = false; model.openPhone() })
+                            if (filter.mailbox != Mailbox.ARCHIVE) DropdownMenuItem(text = { Text("Archive") },
+                                onClick = { menu = false; openArchive() })
+                            DropdownMenuItem(text = { Text("All Messages") },
+                                onClick = { menu = false; model.filter(Filters(category = null)) })
+                        }
+                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
+                        if (backup) DropdownMenuItem(text = { Text("Close backup") }, onClick = { menu = false; model.closeBackup() })
+                    }
+                }
+            }
+        }
+        if (pager != null) FolderTabs(pager, model, ::selectFolder)
+        if (showFolders && selected.isEmpty() && (viewportReady || firstViewportShown) && model.source == InboxSource.PHONE &&
+            !contactsAllowed && host?.offerContactAccess == true) {
+            Row(Modifier.fillMaxWidth().background(colors.surfaceContainerLow).padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Show saved contact names", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = host::requestContactNames) { Text("Allow contacts") }
+                IconButton(onClick = host::dismissContactOffer) { Icon(Icons.Default.Close, "Dismiss contacts suggestion") }
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            when {
+                searching && !setup && !archiveSearch -> GlobalSearchResults(model)
+                setup -> {
+                    if (model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else {
+                        val unavailable = model.phoneIssue == PhoneIssue.UNAVAILABLE
+                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                            .padding(start = 24.dp, end = 24.dp, top = 32.dp, bottom = composeClearance),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (unavailable) "Couldn’t read messages" else "Read your messages",
+                                style = MaterialTheme.typography.headlineSmall)
+                            Text(if (unavailable) "Android’s message store is unavailable."
+                                else "Allow SMS access to see the conversations on this phone.")
+                            Button(onClick = usePhone) { Text(when {
+                                unavailable -> "Try again"; needsSettings -> "Open settings"; else -> "Allow SMS access"
+                            }) }
+                            TextButton(onClick = openFile) { Text("Open SMS backup") }
+                            if (host != null && (contactsAllowed || host.offerContactAccess)) {
+                                HorizontalDivider()
+                                Text(if (contactsAllowed) "Contacts access allowed" else "Contact names and photos",
+                                    style = MaterialTheme.typography.titleMedium)
+                                Text("Contacts access is optional. It shows saved names and photos for the numbers in your inbox.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = host::requestContactNames) {
+                                        Text(if (contactsAllowed) "Manage contacts access" else "Allow contacts")
+                                    }
+                                    if (!contactsAllowed) TextButton(onClick = host::dismissContactOffer) { Text("Not now") }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    val onPick: (InboxRow) -> Unit = { row ->
+                        selected = if (row.matchId in selected) selected - row.matchId else selected + row.matchId
+                    }
+                    val clearance = if (backup) 0.dp else composeClearance
+                    BoxWithConstraints(Modifier.fillMaxSize().testTag("Inbox list")) {
+                        val stackTime = maxWidth < 270.dp * LocalDensity.current.fontScale
+                        if (pager != null) {
+                            FolderPager(pager, model, stackTime, clearance, selected, onPick,
+                                swipeEnabled = selected.isEmpty())
+                        } else {
+                            FolderPage(filter, model.rows.takeUnless { model.rowsPending || model.loading || (model.loadingHistory && it.isEmpty()) },
+                                rememberLazyListState(), stackTime, clearance, selected,
+                                onPick, model::open, clearFilters = { model.filter(filter.copy(unread = false, query = "")) })
+                        }
+                    }
+                }
+            }
+            if (!backup && !searching && selected.isEmpty()) {
+                val dark = colors.isDarkPalette
+                FloatingActionButton(onClick = { if (!MessagingActions.compose(context))
+                    Toast.makeText(context, "Couldn’t open the message editor", Toast.LENGTH_SHORT).show() },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 16.dp).size(composeButtonSize),
+                    shape = CircleShape,
+                    containerColor = if (dark) colors.primaryContainer else colors.primary,
+                    contentColor = if (dark) colors.onPrimaryContainer else colors.onPrimary,
+                ) { Icon(Icons.Default.Edit, "New message", Modifier.size(24.dp)) }
+            }
+        }
+    }
+    if (markAll) AlertDialog(onDismissRequest = { markAll = false }, title = { Text("Mark All As Read") },
+        confirmButton = { TextButton(onClick = { markAll = false; model.markAllRead() }) { Text("Mark as read") } },
+        dismissButton = { TextButton(onClick = { markAll = false }) { Text("Cancel") } })
+    moving?.let { ids ->
+        MoveDialog(onDismiss = { moving = null }) { category ->
+            model.moveRows(ids, category, selectionRevision); selected = emptySet(); moving = null
+        }
+    }
+    if (archiving) {
+        AlertDialog(onDismissRequest = { archiving = false }, title = { Text("Archive selected conversations?") },
+            confirmButton = { TextButton(onClick = {
+                model.setMailbox(selectedAddresses(), Mailbox.ARCHIVE, selectionRevision)
+                archiving = false
+                selected = emptySet()
+            }) { Text("Move") } },
+            dismissButton = { TextButton(onClick = { archiving = false }) { Text("Cancel") } })
+    }
+}
+
+internal val Mailbox.label get() = if (this == Mailbox.ARCHIVE) "Archive" else "Blocked"
+
+@Composable
+private fun GlobalSearchResults(model: InboxModel) {
+    if (model.filters.query.isBlank()) return
+    val results = model.searchResults
+    if (model.rowsPending || results == null) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
+    }
+    if (results.messages.isEmpty() && results.senders.isEmpty()) {
+        Text("No matching messages", Modifier.fillMaxWidth().padding(16.dp))
+        return
+    }
+    LazyColumn {
+        items(results.senders, key = { "sender:${it.matchId}" }) { row ->
+            SearchHit(row) { model.open(row) }
+        }
+        if (results.moreSenders) item { TextButton(onClick = model::moreSearchSenders) { Text("More conversations") } }
+        items(results.messages, key = { "message:${it.matchId}" }) { row ->
+            SearchHit(row) { model.open(row) }
+        }
+        if (results.moreMessages) item { TextButton(onClick = model::moreSearchMessages) { Text("More messages") } }
+    }
+}
+
+@Composable
+private fun SearchHit(row: InboxRow, open: () -> Unit) {
+    val contact = rememberContact(row.address)
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        SenderAvatar(row.address, contact = contact)
+        Spacer(Modifier.width(16.dp))
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                InboxSender(row, contact, Modifier.weight(1f).padding(end = 4.dp))
+                PreviewTime(row)
+            }
+            InboxSnippet(row.preview)
+        }
+    }
+}
+
+@Composable
+private fun FolderPager(pager: PagerState, model: InboxModel, stackTime: Boolean, clearance: Dp,
+    selected: Set<Long>, onPick: (InboxRow) -> Unit, swipeEnabled: Boolean) {
+    val filter = model.filters
+    val pick by rememberUpdatedState(onPick)
+    val listStates = key(model.source, filter.unread) { messageFolders.map { rememberLazyListState() } }
+    var preload by remember { mutableIntStateOf(0) }
+    val ready = !model.loading && !model.rowsPending
+    LaunchedEffect(ready) {
+        // A moving one-page window composes a third list on the first frame of every drag.
+        // Keep the four lazy viewports, staging their initial layouts after the first draw.
+        while (ready && preload < messageFolders.lastIndex) {
+            withFrameNanos { }
+            preload++
+        }
+    }
+    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = preload,
+        userScrollEnabled = swipeEnabled, verticalAlignment = Alignment.Top, key = { it }) { index ->
+        val folder = messageFolders[index]
+        val expected = remember(folder, filter.unread) { filter.forFolder(folder) }
+        val active = expected == filter
+        val revision = model.inboxRevision
+        val actual = if (active && !model.rowsPending && !model.loading) model.rows else null
+        var lastPublished by remember(model.source, revision, model.folderRevision, filter.unread) {
+            mutableStateOf<List<InboxRow>?>(null, referentialEqualityPolicy())
+        }
+        SideEffect { if (actual != null) lastPublished = actual }
+        val rows = actual ?: lastPublished ?: adjacentRows(model, folder, filter.unread)
+        val accessibility = if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+        Box(Modifier.fillMaxSize().testTag("Folder page " + (folder?.label ?: "Starred")).then(accessibility)) {
+            FolderPage(expected, rows?.takeUnless { it.isEmpty() && model.loadingHistory }, listStates[index], stackTime,
+                clearance, selected, onPick = { row ->
+                    if (model.filters == expected && !model.rowsPending && !model.loadingHistory && model.inboxRevision == revision) pick(row)
+                },
+                open = { row ->
+                    if (model.filters == expected && model.inboxRevision == revision) {
+                        val published = model.rows.firstOrNull { it.matchId == row.matchId }
+                        if (published != null) model.open(published)
+                        else if (model.rowsPending) model.openMessage(row.address, row.matchId, revision)
+                    }
+                }, clearFilters = { model.filter(expected.copy(unread = false)) })
+        }
+    }
+}
+
+@Composable
+private fun adjacentRows(model: InboxModel, folder: Category?, unread: Boolean): List<InboxRow>? {
+    val summary = if (folder != null) model.folderRows(folder) else {
+        key(model.inboxRevision, model.loadingHistory, model.loading) {
+            produceState<List<InboxRow>?>(null) { value = model.starredFolderRows() }.value
+        }
+    }
+    if (summary == null || !unread) return summary
+    return key(summary) {
+        produceState<List<InboxRow>?>(null) {
+            value = withContext(Dispatchers.Default) { summary.filter { it.unread } }
+        }.value
+    }
+}
+
+@Composable
+private fun FolderPage(filter: Filters, rows: List<InboxRow>?, listState: LazyListState, stackTime: Boolean,
+    clearance: Dp, selected: Set<Long>, onPick: (InboxRow) -> Unit,
+    open: (InboxRow) -> Unit, clearFilters: () -> Unit) {
+    when {
+        rows == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        rows.isNotEmpty() -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = clearance)) {
+            items(rows, key = { if (filter.starred) it.matchId else it.address }) { row ->
+                Preview(row, stackTime, row.matchId in selected, onLongClick = { onPick(row) }) {
+                    if (selected.isEmpty()) open(row) else onPick(row)
+                }
+            }
+        }
+        filter.unread || filter.query.isNotEmpty() -> EmptyFolder(filter.category, clearFilters)
+        filter.category != null && filter.mailbox == null -> EmptyFolder(filter.category)
+        else -> Text(when {
+            filter.starred -> "No starred messages"
+            filter.mailbox != null -> "No messages in ${filter.mailbox.label}"
+            else -> "No messages"
+        }, Modifier.fillMaxWidth().padding(24.dp))
+    }
+}
+
+@Composable
+private fun EmptyFolder(category: Category?, clear: (() -> Unit)? = null) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 48.dp, start = 20.dp, end = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(if (clear == null) "No messages in " + (category?.label ?: "Inbox") else "No matching messages",
+            style = MaterialTheme.typography.titleMedium)
+        if (clear != null) TextButton(onClick = clear) { Text("Clear filters") }
+    }
+}
+
+@Composable
+private fun Preview(row: InboxRow, stackTime: Boolean, selected: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(if (selected) colors.primaryContainer else colors.surface)
+        .combinedClickable(onClick = onClick, onLongClickLabel = "Select conversation", onLongClick = onLongClick)
+        .padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 79.dp).padding(top = 16.dp, bottom = 13.dp)) {
+            val contact = rememberContact(row.address)
+            SenderAvatar(row.address, selected, contact, onSelect = onLongClick)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    InboxSender(row, contact, Modifier.weight(1f).padding(end = 4.dp), selected)
+                    if (!stackTime) PreviewTime(row, selected)
+                }
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Top) {
+                    Box(Modifier.weight(1f).padding(end = 10.dp)) {
+                        InboxSnippet(row.preview, Modifier.widthIn(max = 215.dp), selected)
+                    }
+                    if (row.unreadCount > 0u) Text(row.unreadCount.toString(),
+                        Modifier.background(colors.primary, CircleShape).padding(horizontal = 6.dp, vertical = 1.dp)
+                            .semantics { contentDescription = "${row.unreadCount} unread messages" },
+                        color = colors.onPrimary, fontSize = 12.sp, lineHeight = 18.sp)
+                }
+                if (stackTime) PreviewTime(row, selected)
+            }
+        }
+        HorizontalDivider(Modifier.padding(start = 48.dp), color = colors.outlineVariant)
+    }
+}
+
+@Composable
+private fun InboxSender(row: InboxRow, contact: ContactBadge?, modifier: Modifier, selected: Boolean = false) {
+    val offset = LocalMessageTextSize.current.offset
+    ContactTitle(row.address, contact, modifier,
+        fontWeight = if (row.unread) FontWeight.Bold else FontWeight.Normal,
+        fontSize = (16 + offset).sp, lineHeight = (21 + offset).sp,
+        color = MaterialTheme.colorScheme.inboxSenderColor(row.unread, selected))
+}
+
+@Composable
+private fun InboxSnippet(body: String, modifier: Modifier = Modifier, selected: Boolean = false) {
+    val offset = LocalMessageTextSize.current.offset
+    Text(body, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        fontSize = (13 + offset).sp, lineHeight = (18 + offset).sp,
+        color = MaterialTheme.colorScheme.inboxPreviewColor(selected))
+}
+
+@Composable
+private fun PreviewTime(row: InboxRow, selected: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val today = LocalDate.now()
+    val day = Instant.ofEpochMilli(row.time).atZone(ZoneId.systemDefault()).toLocalDate()
+    val format = when {
+        day == today -> DateUtils.FORMAT_SHOW_TIME
+        day.year == today.year -> DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR
+        else -> DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_YEAR
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (row.starred) Icon(Icons.Default.Star, "Starred message", Modifier.size(15.dp), tint = colors.primary)
+        Text(DateUtils.formatDateTime(LocalContext.current, row.time, format),
+            fontSize = 12.sp, color = colors.inboxPreviewColor(selected))
+    }
+}
+
+@Composable
+internal fun SenderAvatar(address: String, selected: Boolean = false, contact: ContactBadge? = null, onSelect: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    val avatarText = remember(address, contact?.name) {
+        if (contact?.name == null && MessagingActions.canReply(address)) "#"
+        else (contact?.name ?: address).split(' ', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase()
+    }
+    val action = if (onSelect == null) Modifier else {
+        val sender = contact?.name ?: address
+        val label = contact?.numberLabel?.let { " | $it" }.orEmpty()
+        Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onSelect).semantics {
+            contentDescription = (if (selected) "Deselect " else "Select ") + sender + label
+        }
+    }
+    Box(Modifier.size(40.dp).background(if (selected) colors.primary else colors.primaryContainer, CircleShape).then(action),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.clearAndSetSemantics { }) {
+            if (selected) Icon(Icons.Default.Check, null, tint = colors.onPrimary)
+            else if (contact?.photo != null) androidx.compose.foundation.Image(contact.photo.asImageBitmap(), null,
+                Modifier.fillMaxSize().clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Text(avatarText, color = colors.onPrimaryContainer, fontSize = 16.sp)
+        }
+    }
+}
+
+private fun Filters.forFolder(folder: Category?) = Filters(category = folder, starred = folder == null, unread = unread)
+
+@Composable
+private fun FolderTabs(pager: PagerState, model: InboxModel, select: (Int) -> Unit) {
+    val selectedPage = pager.currentPage
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.isDarkPalette
+    val activeBackground = if (dark) colors.primaryContainer else colors.primary
+    val activeInk = if (dark) colors.onPrimaryContainer else colors.onPrimary
+    val scroll = rememberScrollState()
+    val widths = remember { mutableStateListOf<Int>().apply { repeat(messageFolders.size) { add(0) } } }
+    val density = LocalDensity.current
+    val startPadding = with(density) { 16.dp.roundToPx() }
+    val gap = with(density) { 4.dp.roundToPx() }
+    val offsets by remember(startPadding, gap) {
+        derivedStateOf {
+            val max = scroll.maxValue
+            val viewport = scroll.viewportSize
+            if (max == Int.MAX_VALUE || viewport == 0 || widths.any { it == 0 }) return@derivedStateOf null
+            var left = startPadding
+            FloatArray(widths.size) { index ->
+                val right = left + widths[index]
+                val offset = when (index) {
+                    0 -> 0f
+                    widths.lastIndex -> max.toFloat()
+                    else -> (max * (index.toFloat() / widths.lastIndex)).coerceIn(
+                        minOf(right - viewport, left).coerceIn(0, max).toFloat(),
+                        left.coerceIn(0, max).toFloat(),
+                    )
+                }
+                left = right + gap
+                offset
+            }
+        }
+    }
+    LaunchedEffect(pager, startPadding, gap) {
+        snapshotFlow {
+            val stops = offsets ?: return@snapshotFlow null
+            val position = (pager.currentPage + pager.currentPageOffsetFraction)
+                .coerceIn(0f, stops.lastIndex.toFloat())
+            val first = position.toInt()
+            val next = (first + 1).coerceAtMost(stops.lastIndex)
+            val offset = stops[first] + (stops[next] - stops[first]) * (position - first)
+            offset.roundToInt() to pager.isScrollInProgress
+        }.collectLatest { frame ->
+            if (frame != null) {
+                val (offset, moving) = frame
+                if (moving) scroll.scrollTo(offset) else scroll.animateScrollTo(offset)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup().testTag("Folder tabs")
+        .padding(start = 16.dp, end = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((index, folder) in messageFolders.withIndex()) {
+            val chosen = index == selectedPage
+            val dot = folder != null && (model.unreadCount(folder) ?: 0L) > 0L
+            val ink = if (chosen) activeInk else colors.onSurfaceVariant
+            Box(Modifier.onSizeChanged { widths[index] = it.width }.selectable(chosen, role = Role.Tab) {
+                select(index)
+            }.heightIn(min = 53.dp), contentAlignment = Alignment.Center) {
+                Row(Modifier.clip(CircleShape).background(if (chosen) activeBackground else colors.surface)
+                    .then(if (chosen) Modifier else Modifier.border(1.dp, colors.outlineVariant, CircleShape))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(folder?.label ?: "Starred", color = ink, fontSize = 15.sp, lineHeight = 21.sp, letterSpacing = 0.sp)
+                    if (dot) Spacer(Modifier.size(6.dp).background(if (chosen) activeInk else colors.primary, CircleShape))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MoveDialog(onDismiss: () -> Unit, onMove: (Category?) -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Move to") }, text = {
+        Column {
+            (Category.entries + listOf(null)).forEach { category ->
+                TextButton(onClick = { onMove(category) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(category?.label ?: "Automatic")
+                }
+            }
+        }
+    }, confirmButton = {}, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
