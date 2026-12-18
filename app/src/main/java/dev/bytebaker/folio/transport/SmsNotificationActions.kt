@@ -1,6 +1,5 @@
 package dev.bytebaker.folio.transport
 
-import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.ContentValues
@@ -13,7 +12,15 @@ import android.provider.Telephony.Sms
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import dev.bytebaker.folio.AppearanceStore
+import dev.bytebaker.folio.ConfirmSmsDeletion
+import dev.bytebaker.folio.FolioTheme
 import dev.bytebaker.folio.deleteUnlockedSms
 import dev.bytebaker.folio.holdsSmsRole
 import dev.bytebaker.folio.isBlockedSender
@@ -114,18 +121,30 @@ class DeleteNotifiedSmsActivity : ComponentActivity() {
             finish()
             return
         }
-        var deleting = false
-        AlertDialog.Builder(this).setTitle("Delete 1 message?")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Delete") { _, _ ->
-                deleting = true
-                lifecycleScope.launch {
-                    val deleted = withContext(Dispatchers.IO) { runCatching { deleteNotifiedSms(intent) }.getOrDefault(false) }
-                    if (!deleted) Toast.makeText(this@DeleteNotifiedSmsActivity, "No messages deleted", Toast.LENGTH_SHORT).show()
-                    finish()
-                }
+        val appearance = AppearanceStore(this)
+        setContent {
+            FolioTheme(appearance, styleWindow = false) {
+                var deleting by remember { mutableStateOf(false) }
+                ConfirmSmsDeletion(
+                    title = "Delete 1 message?",
+                    busy = deleting,
+                    onDismiss = ::finish,
+                    onConfirm = {
+                        if (!deleting) {
+                            deleting = true
+                            deleteMessage()
+                        }
+                    },
+                )
             }
-            .setOnDismissListener { if (!deleting) finish() }
-            .show()
+        }
+    }
+
+    private fun deleteMessage() {
+        lifecycleScope.launch {
+            val deleted = withContext(Dispatchers.IO) { runCatching { deleteNotifiedSms(intent) }.getOrDefault(false) }
+            if (!deleted) Toast.makeText(this@DeleteNotifiedSmsActivity, "No messages deleted", Toast.LENGTH_SHORT).show()
+            finish()
+        }
     }
 }

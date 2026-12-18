@@ -21,20 +21,34 @@ internal fun SmsDeleteDialog(model: InboxModel, request: SmsDeleteRequest) {
     val count = request.messages.size
     val messages = if (count == 1) "1 message" else "$count messages"
     val folder = request.folder?.let { " from ${it.label}" }.orEmpty()
-    val busy = model.deletingSms
+    ConfirmSmsDeletion(
+        title = "Delete $messages$folder?",
+        busy = model.deletingSms,
+        onDismiss = model::dismissSmsDeletion,
+        onConfirm = { model.confirmSmsDeletion(request) },
+        canWrite = canWrite,
+        roleAction = if (!canWrite) ({ RequestSmsRoleButton { canWrite = it } }) else null,
+    )
+}
+
+@Composable
+internal fun ConfirmSmsDeletion(
+    title: String,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    canWrite: Boolean = true,
+    roleAction: (@Composable () -> Unit)? = null,
+) {
     AlertDialog(
-        onDismissRequest = model::dismissSmsDeletion,
-        title = { Text("Delete $messages$folder?") },
-        text = when {
-            busy -> ({ LinearProgressIndicator() })
-            !canWrite -> ({ RequestSmsRoleButton { canWrite = it } })
-            else -> null
-        },
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(title) },
+        text = if (busy) ({ LinearProgressIndicator() }) else roleAction,
         confirmButton = {
-            TextButton(onClick = { model.confirmSmsDeletion(request) }, enabled = canWrite && !busy) { Text("Delete") }
+            TextButton(onClick = onConfirm, enabled = canWrite && !busy) { Text("Delete") }
         },
         dismissButton = {
-            TextButton(onClick = model::dismissSmsDeletion, enabled = !busy) { Text("Cancel") }
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
         },
     )
 }

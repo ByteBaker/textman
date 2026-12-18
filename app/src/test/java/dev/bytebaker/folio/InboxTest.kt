@@ -49,6 +49,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -844,6 +845,31 @@ class InboxTest {
             ui.onNodeWithText("Emi Lane").assertDoesNotExist()
             assertFalse("TOWN-INFO" in lookups)
         }
+    }
+
+    @Test
+    fun openingComposerKeepsContactNamesInTheVisibleInbox() {
+        val number = "+15550101011"
+        val contacts = ContactProvider().apply { people = listOf(Person(1, "Emi West", number, number)) }
+        val sms = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, contacts)
+        ShadowContentResolver.registerProviderInternal("sms", sms)
+        sms.add(1, number, "At the library", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        val app = ui.activity.application
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.READ_CONTACTS)
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        shown("Emi West")
+
+        ui.onNodeWithContentDescription("New message").performClick()
+        ui.runOnIdle {
+            val request = requireNotNull(shadowOf(ui.activity).nextStartedActivityForResult)
+            assertEquals("dev.bytebaker.folio.transport.SmsComposeActivity", request.intent.component?.className)
+            // Compose tests filter out paused roots. Run the callback while the inbox is still inspectable.
+            ReflectionHelpers.callInstanceMethod<Unit>(ui.activity, "onPause")
+        }
+        ui.onNodeWithText("Emi West").assertIsDisplayed()
+        ui.onNodeWithText(number).assertDoesNotExist()
     }
 
     @Test

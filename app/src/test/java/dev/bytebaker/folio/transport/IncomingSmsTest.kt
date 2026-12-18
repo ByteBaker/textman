@@ -2,7 +2,6 @@ package dev.bytebaker.folio.transport
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -28,24 +27,34 @@ import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.core.app.ActivityScenario
+import dev.bytebaker.folio.AppearanceStore
 import dev.bytebaker.folio.ContactProvider
 import dev.bytebaker.folio.NotificationPrivacy
 import dev.bytebaker.folio.PreviewAudience
 import dev.bytebaker.folio.Person
 import dev.bytebaker.folio.R
+import dev.bytebaker.folio.ThemeMode
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
-import org.robolectric.shadows.ShadowAlertDialog
 import uniffi.organizer.Mailbox
 import uniffi.organizer.PhoneSms
 import uniffi.organizer.openPhoneInbox
@@ -54,6 +63,8 @@ import uniffi.organizer.openPhoneInbox
 // Delivery is invoked directly, with no startup worker competing for the test provider or role.
 @Config(sdk = [34], application = Application::class)
 class IncomingSmsTest {
+    @get:Rule val ui = createEmptyComposeRule()
+
     private val app: Application = RuntimeEnvironment.getApplication()
 
     // 3GPP SMS-DELIVER, international sender +1234, UCS-2, concatenation reference 0x32.
@@ -455,8 +466,23 @@ class IncomingSmsTest {
 
             val delete = shadowOf(current.actions.last().actionIntent).savedIntent
             assertEquals(ComponentName(app, DeleteNotifiedSmsActivity::class.java), delete.component)
-            Robolectric.buildActivity(DeleteNotifiedSmsActivity::class.java, delete).setup().use {
-                ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            val appearance = AppearanceStore(app).apply {
+                chooseMode(ThemeMode.DARK)
+                previewAccent(Color(0xFF9067D5))
+                saveAccent()
+            }
+            ActivityScenario.launch<DeleteNotifiedSmsActivity>(delete).use { scenario ->
+                lateinit var activity: DeleteNotifiedSmsActivity
+                scenario.onActivity { activity = it }
+                ui.onNode(isDialog()).assertExists()
+                ui.onNodeWithText("Delete 1 message?").assertExists()
+                ui.onNodeWithText("Delete").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout ->
+                    val layout = mutableListOf<TextLayoutResult>()
+                    assertTrue(getLayout(layout))
+                    assertEquals(appearance.palette(dark = true).primary, layout.single().layoutInput.style.color)
+                }
+                ui.onNodeWithText("Cancel").performClick()
+                ui.waitUntil(5_000) { activity.isFinishing }
             }
             assertEquals(listOf(1, 0), provider.readFlags())
 
@@ -469,14 +495,14 @@ class IncomingSmsTest {
             assertFalse(app.deleteNotifiedSms(delete))
             roles.addHeldRole(RoleManager.ROLE_SMS)
 
-            Robolectric.buildActivity(DeleteNotifiedSmsActivity::class.java, delete).setup().use {
-                ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-                val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (!it.get().isFinishing && System.nanoTime() < end) {
+            ActivityScenario.launch<DeleteNotifiedSmsActivity>(delete).use { scenario ->
+                lateinit var activity: DeleteNotifiedSmsActivity
+                scenario.onActivity { activity = it }
+                ui.onNodeWithText("Delete").performClick()
+                ui.waitUntil(5_000) {
                     shadowOf(Looper.getMainLooper()).idle()
-                    Thread.sleep(10)
+                    activity.isFinishing
                 }
-                assertTrue(it.get().isFinishing)
             }
             assertEquals(listOf(1), provider.readFlags())
             assertNull(manager.getNotification(PrivateMessageNotifications.ID))

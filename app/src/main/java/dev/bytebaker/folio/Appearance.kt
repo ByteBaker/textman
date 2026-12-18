@@ -229,11 +229,15 @@ internal class AppearanceStore(context: Context) {
 }
 
 @Composable
-internal fun FolioTheme(appearance: AppearanceStore, content: @Composable () -> Unit) {
+internal fun FolioTheme(
+    appearance: AppearanceStore,
+    styleWindow: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val dark = appearance.dark(isSystemInDarkTheme())
     val palette = remember(dark, appearance.accent, appearance.customAccent) { appearance.palette(dark) }
     val view = LocalView.current
-    val window = LocalActivity.current?.window
+    val window = LocalActivity.current?.window?.takeIf { styleWindow }
     DisposableEffect(window, view, palette.surface, dark) {
         if (window != null) {
             window.setBackgroundDrawable(ColorDrawable(palette.surface.toArgb()))

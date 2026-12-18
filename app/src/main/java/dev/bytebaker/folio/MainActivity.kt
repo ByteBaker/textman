@@ -89,12 +89,8 @@ class MainActivity : ComponentActivity() {
         if (contacts.allowed && offerContactAccess) dismissContactOffer()
     }
 
-    override fun onPause() {
-        contacts.stop()
-        super.onPause()
-    }
-
     override fun onStop() {
+        contacts.stop()
         model.onStop()
         super.onStop()
     }
