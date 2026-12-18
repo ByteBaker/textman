@@ -23,8 +23,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowContentResolver
+import java.time.Instant
 import uniffi.organizer.Mailbox
 
 @RunWith(RobolectricTestRunner::class)
@@ -32,7 +34,9 @@ import uniffi.organizer.Mailbox
 class ArchiveLockTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
-    @Test fun archiveBehavesLikeInboxUntilEnabledThenRequiresFreshCredentials() {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun archiveBehavesLikeInboxUntilEnabledThenRequiresFreshCredentials() {
         val app = ui.activity.application
         val keyguard = shadowOf(app.getSystemService(KeyguardManager::class.java))
         val sender = "Garden Club"
@@ -83,6 +87,8 @@ class ArchiveLockTest {
             option("Archive")
             finishCredential(Activity.RESULT_OK)
             shown(sender)
+            ui.onNodeWithText("Archive").assertIsDisplayed()
+            ui.captureFixtureScreen("archive")
             ui.onNodeWithText(sender).performClick()
             shown(body)
             ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -200,7 +206,8 @@ class ArchiveLockTest {
     }
 
     private fun seedArchivedConversation(provider: SyntheticSmsProvider, sender: String, body: String) {
-        provider.add(1L, sender, body, 100, Sms.MESSAGE_TYPE_INBOX, 1)
+        val received = Instant.parse("2026-12-12T05:00:00Z").toEpochMilli()
+        provider.add(1L, sender, body, received, Sms.MESSAGE_TYPE_INBOX, 1)
         ShadowContentResolver.registerProviderInternal("sms", provider)
         ui.runOnIdle {
             shadowOf(ui.activity.application).grantPermissions(Manifest.permission.READ_SMS)

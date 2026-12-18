@@ -29,6 +29,9 @@ The folder strip begins with Personal, then Transactions, Promotions and Starred
 The selected folder has a filled background and a spoken selection state. The
 sender and preview share one leading edge, with the time and unread count on the right.
 
+To find a starred SMS, long-press the text and tap the star, then open
+**Starred** from the inbox. Tap the result to return to that message.
+
 The Messages toolbar has search and overflow above a scrollable strip of
 folder controls. A 40 dp sender avatar leads each row. The pencil sits at
 the bottom right. Horizontal swipes move between folders.

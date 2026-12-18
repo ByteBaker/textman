@@ -16,8 +16,6 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.ui.graphics.toArgb
 import android.net.Uri
@@ -51,7 +49,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowToast
-import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -219,17 +217,19 @@ class InboxTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun businessCleanupReviewsSenderAliasesAndNeverOffersMobileTexts() {
         val app = ui.activity.application
         shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
         val provider = SyntheticSmsProvider(writable = true).also { fixture = it }
         ShadowContentResolver.registerProviderInternal("sms", provider)
-        provider.add(1, "AX-JIOMRT-P", "A shopping offer", 1, Sms.MESSAGE_TYPE_INBOX, 0)
-        provider.add(2, "bx-jiopbs-s", "A bank receipt", 2, Sms.MESSAGE_TYPE_INBOX, 0)
-        provider.add(3, "+15550100111", "Keep the mobile text", 3, Sms.MESSAGE_TYPE_INBOX, 0)
-        provider.add(4, "CX-FAMIZI-P", "A Famizi update", 4, Sms.MESSAGE_TYPE_INBOX, 0)
-        provider.add(5, "CX-JIOVOC-S", "Starred business message", 5, Sms.MESSAGE_TYPE_INBOX, 0)
-        provider.add(6, "CX-JIONEW-S", "Archived business message", 6, Sms.MESSAGE_TYPE_INBOX, 0)
+        val morning = Instant.parse("2026-12-15T04:00:00Z").toEpochMilli()
+        provider.add(1, "AX-JIOMRT-P", "A shopping offer", morning, Sms.MESSAGE_TYPE_INBOX, 0)
+        provider.add(2, "bx-jiopbs-s", "A bank receipt", morning + 600_000, Sms.MESSAGE_TYPE_INBOX, 0)
+        provider.add(3, "+15550100111", "Keep the mobile text", morning + 1_200_000, Sms.MESSAGE_TYPE_INBOX, 0)
+        provider.add(4, "CX-FAMIZI-P", "A Famizi update", morning + 1_800_000, Sms.MESSAGE_TYPE_INBOX, 0)
+        provider.add(5, "CX-JIOVOC-S", "Starred business message", morning + 2_400_000, Sms.MESSAGE_TYPE_INBOX, 0)
+        provider.add(6, "CX-JIONEW-S", "Archived business message", morning + 3_000_000, Sms.MESSAGE_TYPE_INBOX, 0)
         openPhoneInbox(PhoneSmsStore(app).read(), "").use { seeded ->
             seeded.toggleStar(5)
             seeded.setMailbox("CX-JIONEW-S", Mailbox.ARCHIVE)
@@ -265,6 +265,7 @@ class InboxTest {
         shown("1 selected")
         ui.onNodeWithText("Select all").performClick()
         shown("2 selected")
+        ui.captureFixtureScreen("cleanup")
         ui.onNodeWithText("Delete (2)").performClick()
         shown("Delete 2 messages?")
         ui.onNodeWithText("Cancel").performClick()
@@ -494,15 +495,6 @@ class InboxTest {
         ui.onNodeWithContentDescription("Back").performClick()
     }
 
-    private fun capture(name: String) {
-        val dir = File("build/reports/folio-screens").apply { mkdirs() }
-        val screen = ui.runOnIdle {
-            val view = ui.activity.window.decorView
-            Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-        }
-        File(dir, "$name.png").outputStream().use { assertTrue(screen.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-    }
-
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun navigationShowsOnlyMessageFoldersAndUnreadFiltering() {
@@ -518,19 +510,20 @@ class InboxTest {
         ui.onNodeWithText("All").assertDoesNotExist()
         ui.onNodeWithText("Offers").assertDoesNotExist()
         ui.onNodeWithText("River Bank").assertDoesNotExist()
-        capture("inbox")
+        ui.captureFixtureScreen("inbox")
         ui.onNodeWithText("Mira").performClick()
         shown("Yes! Meet me there at six?")
-        capture("thread")
+        ui.captureFixtureScreen("thread")
         ui.onNodeWithContentDescription("Back to inbox").performClick()
         openTheme()
         ui.onNodeWithText("Dark").performClick()
+        ui.captureFixtureScreen("theme")
         leaveTheme()
         shown("Mira")
-        capture("inbox-dark")
+        ui.captureFixtureScreen("inbox-dark")
         ui.onNodeWithText("Mira").performClick()
         shown("Yes! Meet me there at six?")
-        capture("conversation-dark")
+        ui.captureFixtureScreen("conversation-dark")
         ui.onNodeWithContentDescription("Back to inbox").performClick()
         ui.onNodeWithText("Transactions").performClick()
         shown("River Bank")
@@ -645,10 +638,10 @@ class InboxTest {
                 assertTrue(layout(result))
                 assertFalse(result.single().isLineEllipsized(0))
             }
-        capture("narrow-dark")
+        ui.captureFixtureScreen("narrow-dark")
         ui.onNodeWithText("River Bank").performClick()
         shown("Exclusive offer: get 20% off concert tickets.")
-        capture("thread-dark")
+        ui.captureFixtureScreen("thread-dark")
         ui.onNodeWithContentDescription("Back to inbox").performClick()
         val tab = ui.onNodeWithText("Promotions").assertIsSelected().assertIsDisplayed().fetchSemanticsNode()
         assertEquals(tab.size.width.toFloat(), tab.boundsInRoot.width, 1f)
@@ -1300,7 +1293,7 @@ class InboxTest {
         ui.onNodeWithText("Transactions").performClick()
         shown("VK-EXAMPLEBANK-T")
         ui.onNodeWithText("Transactions").assertIsSelected()
-        capture("busy-inbox")
+        ui.captureFixtureScreen("busy-inbox")
         val title = ui.onNodeWithText("VK-EXAMPLEBANK-T", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val row = ui.onNodeWithText("VK-EXAMPLEBANK-T").getUnclippedBoundsInRoot()
         val second = ui.onNodeWithText("JD-CITYCOOP-T").getUnclippedBoundsInRoot()
@@ -1636,6 +1629,7 @@ class InboxTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun previewExceptionsComeFromTheContactPickerOrManualNumbers() {
         val contacts = ContactProvider().apply { people = listOf(Person(5, "Chosen contact", "+15550100444", null)) }
         ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, contacts)
@@ -1647,6 +1641,8 @@ class InboxTest {
         dismissContactSuggestion()
         shown("+15550100222")
         option("Settings")
+        ui.onNodeWithText("Privacy").assertIsDisplayed()
+        ui.captureFixtureScreen("settings")
         ui.onNodeWithText("Privacy").performClick()
         ui.onNodeWithText("Notification previews").performClick()
         ui.onNodeWithText("Except selected people").performClick()
@@ -1675,6 +1671,11 @@ class InboxTest {
         ui.onNodeWithText("Add").performClick()
         shown("+15550100555")
         assertEquals(setOf("+15550100444", "+15550100555"), NotificationPrivacy(ui.activity).senders)
+        ui.onNodeWithContentDescription("Back").performClick()
+        shown("Except selected people")
+        ui.onNodeWithText("Hide in Recents").performClick()
+        ui.onNodeWithText("Hide in Recents").assertIsOn()
+        ui.captureFixtureScreen("privacy")
     }
 
     @Test

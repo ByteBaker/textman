@@ -78,6 +78,26 @@ To prepare release artifacts in GitHub Actions, run **TextMan CI** from
 unsigned APK and bundle, the source commit, and SHA-256 checksums. Production
 signing and publishing are separate steps.
 
+## Sign a local APK
+
+Set `TEXTMAN_KEYSTORE` to your release keystore's path. Keep the keystore and
+its password in private storage and make a secure backup. Use the same release
+key and raise `versionCode` for each update. [Android app signing](https://developer.android.com/studio/publish/app-signing)
+
+```sh
+./gradlew :app:assembleRelease
+unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+sh scripts/verify-apk.sh "$unsigned"
+"$signer" sign --ks "$TEXTMAN_KEYSTORE" --ks-key-alias textman \
+  --v4-signing-enabled false --out TextMan.apk "$unsigned"
+"$signer" verify --print-certs TextMan.apk
+sh scripts/verify-apk.sh TextMan.apk
+```
+
+`apksigner` prompts for the keystore password. Share the verified APK. A phone
+with a debug-signed TextMan preview needs a fresh install of the signed build.
+
 ## Checks
 
 ```sh
@@ -95,11 +115,11 @@ use Robolectric, the host Rust library, synthetic providers and file picker
 results. Each suite should pass, lint should report zero errors and the build
 should produce the three APKs under `app/build/outputs/apk/`.
 
-The UI tests also render the inbox and conversation in
-`app/build/reports/folio-screens/`. The light captures use a 390 dp phone.
-The dark captures use a 320 dp phone with 150% text. On a narrow display,
-the folder strip should scroll and conversation controls should remain reachable.
-Long-press a test message to expose its star action.
+The UI tests render the README screenshots in `app/build/reports/folio-screens/`
+using a 390 dp test phone and synthetic messages. A separate dark-mode check
+uses a 320 dp phone with 150% text. The folder strip should scroll and
+conversation controls should remain reachable. Long-press a test message to
+expose its star action.
 
 Gradle runs [build-native.sh](../scripts/build-native.sh) before Android
 compilation. It builds the host Rust library, generates matching Kotlin

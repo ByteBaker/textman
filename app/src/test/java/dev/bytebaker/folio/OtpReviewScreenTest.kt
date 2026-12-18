@@ -17,7 +17,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.organizer.Mailbox
 import uniffi.organizer.openPhoneInbox
@@ -70,13 +72,17 @@ class OtpReviewScreenTest {
         }
     }
 
-    @Test fun publicReviewAndConfirmedActionUseThePhoneSourceOnly() {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun publicReviewAndConfirmedActionUseThePhoneSourceOnly() {
         val app = ui.activity.application
+        val older = Instant.parse("2026-12-08T15:00:00Z").toEpochMilli()
+        val newer = Instant.parse("2026-12-18T16:30:00Z").toEpochMilli()
         SyntheticSmsProvider(writable = true).use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             provider.add(10, "Home", "At the station", 10, Sms.MESSAGE_TYPE_INBOX, 0)
-            provider.add(11, "Office", "OTP: 001234", 10, Sms.MESSAGE_TYPE_INBOX, 0)
-            provider.add(12, "Bank", "INR 250 credited. OTP: 098345.", System.currentTimeMillis(), Sms.MESSAGE_TYPE_INBOX, 0)
+            provider.add(11, "Office", "OTP: 001234", older, Sms.MESSAGE_TYPE_INBOX, 0)
+            provider.add(12, "Bank", "INR 250 credited. OTP: 098345.", newer, Sms.MESSAGE_TYPE_INBOX, 0)
             provider.add(14, "AX-NPCI-S", "Never share your OTP with anyone.", 14, Sms.MESSAGE_TYPE_INBOX, 0)
             provider.add(15, "Starred", "OTP: 015555", 15, Sms.MESSAGE_TYPE_INBOX, 0)
             provider.add(16, "Archived", "OTP: 016666", 16, Sms.MESSAGE_TYPE_INBOX, 0)
@@ -118,6 +124,7 @@ class OtpReviewScreenTest {
             shown("2 OTPs")
             ui.onNodeWithText("Delete (0)").assertIsNotEnabled()
             assertEquals(6, PhoneSmsStore(app).read().size)
+            ui.captureFixtureScreen("otp-cleanup")
             ui.onNodeWithText("Select all").performClick()
             shown("2 selected")
             ui.runOnIdle {
@@ -186,7 +193,9 @@ class OtpReviewScreenTest {
         }
     }
 
-    @Test fun cleanupCutoffCanBeEnabledAndTurnedOffFromSettings() {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun cleanupCutoffCanBeEnabledAndTurnedOffFromSettings() {
         openCleanup()
         ui.onNodeWithText("Clean up OTPs").assertIsNotEnabled()
         shown("Off")
@@ -194,6 +203,7 @@ class OtpReviewScreenTest {
         ui.onNodeWithText("After 7 days").performClick()
         shown("After 7 days")
         assertEquals(OtpRetention.WEEK, OtpCleanupSchedule(ui.activity.applicationContext).retention)
+        ui.captureFixtureScreen("otp-expiry")
         ui.onNodeWithText("Auto-delete OTP-only texts").performClick()
         ui.onNodeWithText("Off").performClick()
         shown("Off")

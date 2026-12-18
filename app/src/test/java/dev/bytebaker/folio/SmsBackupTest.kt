@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
 
 // Android attaches the provider once per process. Robolectric shares static path caches across tests.
@@ -40,7 +41,9 @@ class SmsBackupTest {
         ui.waitUntil(10_000) { ui.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun settingsSavesAndSharesOnlyTheConfirmedVersionThenRestoresMissingMessages() {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun settingsSavesAndSharesOnlyTheConfirmedVersionThenRestoresMissingMessages() {
         val app = ui.activity.application
         attachBackupProvider(app)
         SyntheticSmsProvider(writable = true).use { provider ->
@@ -64,6 +67,8 @@ class SmsBackupTest {
             visible("· 2 messages")
             ui.activityRule.scenario.recreate()
             visible("· 2 messages")
+            ui.onNodeWithText("Last backup").assertIsDisplayed()
+            ui.captureFixtureScreen("backup")
             ui.runOnIdle { assertFalse(ViewModelProvider(ui.activity)[InboxModel::class.java].archiveLock.enabled) }
             ui.onNodeWithText("Share backup").performClick()
             ui.onNodeWithText("Cancel").performClick()
