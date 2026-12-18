@@ -1,0 +1,93 @@
+name: TextMan CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_candidate:
+        description: Build unsigned release artifacts from main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Source and Rust checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check sources and workflows
+        run: |
+          pipx run --spec prek==0.5.5 prek run --all-files
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" -shellcheck "$(command -v shellcheck)"
+          shellcheck scripts/*.sh
+      - name: Check and test Rust
+        run: |
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked
+
+  audit:
+    uses: ./.github/workflows/dependency-audit.yml
+
+  android:
+    name: Android tests and packages
+    needs: [quality, audit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android build packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - name: Test, lint and build the preview
+        run: |
+          ./gradlew --no-daemon --console=plain \
+            :app:testDebugUnitTest :app:testPreviewUnitTest :app:testTransportUnitTest \
+            :app:lintDebug :app:lintPreview :app:lintTransport :app:assemblePreview
+          apk=app/build/outputs/apk/preview/app-preview.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          sh scripts/verify-apk.sh "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: textman-preview
+          path: app/build/outputs/apk/preview/app-preview.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Prepare unsigned release artifacts
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_candidate
+        run: |
+          ./gradlew --no-daemon --console=plain :app:lintRelease :app:assembleRelease :app:bundleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          sh scripts/verify-apk.sh "$apk"
+          mkdir "$RUNNER_TEMP/textman-release"
+          cp "$apk" app/build/outputs/bundle/release/app-release.aab LICENSE "$RUNNER_TEMP/textman-release/"
+          cd "$RUNNER_TEMP/textman-release"
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+          sha256sum app-release-unsigned.apk app-release.aab > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_candidate
+        with:
+          name: textman-release-candidate
+          path: ${{ runner.temp }}/textman-release
+          if-no-files-found: error
+          retention-days: 14

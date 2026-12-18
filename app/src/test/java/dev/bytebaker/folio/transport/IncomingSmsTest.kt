@@ -50,7 +50,8 @@ import uniffi.organizer.PhoneSms
 import uniffi.organizer.openPhoneInbox
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+// Delivery is invoked directly, with no startup worker competing for the test provider or role.
+@Config(sdk = [34], application = Application::class)
 class IncomingSmsTest {
     private val app: Application = RuntimeEnvironment.getApplication()
 

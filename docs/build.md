@@ -6,9 +6,9 @@ and x86-64 Linux. Development has been tested on Apple Silicon.
 
 ## Tools
 
-- Install [Rust with rustup](https://rustup.rs/) on stable. The first build
-  used Rust 1.100.0. Add the Android standard library with
-  `rustup target add aarch64-linux-android`.
+- Install [Rust with rustup](https://rustup.rs/). The repository pins the
+  compiler, Rustfmt, Clippy and Android ARM64 target in
+  [rust-toolchain.toml](../rust-toolchain.toml).
 - Use a [JDK 17](https://adoptium.net/temurin/releases/?version=17) and set
   `JAVA_HOME` to its home. The included Gradle 8.13 wrapper downloads its own
   checksum-pinned distribution. No system Gradle is needed.
@@ -40,6 +40,44 @@ The NDK is the largest part of this setup, about 2.8 GiB on the test Mac.
 Allow several more GiB for compiler output and dependency caches. The first
 build and Robolectric run need internet access. The app operates offline.
 
+## Git hooks and CI
+
+Install [prek](https://prek.j178.dev/) 0.5.5 or later, then run these commands
+from the checkout:
+
+```sh
+prek install
+prek run --all-files
+```
+
+The hook checks Rust formatting and catches accidental large files, private
+keys, merge markers, case conflicts, broken links, and invalid YAML or TOML.
+It runs before commits and does not build the app.
+
+[TextMan CI](../.github/workflows/ci.yml) runs the same hooks, ShellCheck,
+actionlint, Rust tests, Android tests and lint, and a verified debug-signed
+preview build on pull requests and pushes to `main`. Download the preview
+from the run's artifacts. The runner's debug signature may differ from a
+locally built preview.
+
+The [dependency audit](../.github/workflows/dependency-audit.yml) checks
+`Cargo.lock` with RustSec and the Android preview and release runtime
+dependencies with OSV-Scanner. It also runs weekly and on demand. Known
+vulnerabilities fail the check. RustSec maintenance warnings remain visible.
+When updating Android dependencies, refresh the lockfile and commit it with
+the dependency change. [Gradle dependency locking](https://docs.gradle.org/current/userguide/dependency_locking.html) · [OSV-Scanner lockfiles](https://google.github.io/osv-scanner/supported-languages-and-lockfiles/)
+
+```sh
+cargo audit
+osv-scanner scan source --lockfile app/gradle.lockfile
+./gradlew :app:assemblePreview :app:assembleRelease --write-locks
+```
+
+To prepare release artifacts in GitHub Actions, run **TextMan CI** from
+`main` with **release_candidate** enabled. Once checks pass, the run uploads an
+unsigned APK and bundle, the source commit, and SHA-256 checksums. Production
+signing and publishing are separate steps.
+
 ## Checks
 
 ```sh
@@ -70,26 +108,17 @@ The native build tracks the effective Rust compiler and Cargo versions.
 Use `./gradlew clean` after changing native toolchains or package names.
 Keep generated bindings and signing keys out of Git.
 
-Check the packaged preview from the same build. The host directory is
-`darwin-x86_64` on macOS or `linux-x86_64` on Linux.
+Check the signature and alignment of the packaged preview from the same build.
 
 ```sh
 apk=app/build/outputs/apk/preview/app-preview.apk
-tools="$ANDROID_HOME/build-tools/35.0.0"
-ndk_host=darwin-x86_64
-llvm="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/$ndk_host/bin"
-native_check=$(mktemp -d)
-"$tools/apksigner" verify "$apk"
-"$tools/zipalign" -c -P 16 4 "$apk"
-unzip -q "$apk" 'lib/arm64-v8a/*.so' -d "$native_check"
-for lib in "$native_check"/lib/arm64-v8a/*.so; do
-  "$llvm/llvm-objdump" -p "$lib" | awk '/LOAD/ { print }'
-done
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+sh scripts/verify-apk.sh "$apk"
 ```
 
-Both APK checks should succeed. Each ELF `LOAD` segment should show alignment
-of `2**14` or greater. The host tests exercise the shared code and each
-variant's resources. The phone check below exercises the packaged APK.
+Both APK checks should succeed. The verifier requires the ARM64 organizer and
+JNA libraries, checks the APK layout, and checks 16 KB alignment in each native
+library. The phone check below exercises the packaged APK.
 
 ## Try the APK on a phone
 

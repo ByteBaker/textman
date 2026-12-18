@@ -917,8 +917,8 @@ class InboxTest {
 
     @Test
     fun folderPagesFollowTheFingerBeforeReleaseAndSettleOnATappableConversation() {
+        ui.runOnIdle { ui.activity.dismissContactOffer() }
         openFixture()
-        dismissContactSuggestion()
         shown("Mira")
         val list = ui.onNodeWithTag("Inbox list")
         val personal = ui.onNodeWithTag("Folder page Personal", useUnmergedTree = true)

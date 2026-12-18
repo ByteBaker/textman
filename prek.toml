@@ -1,0 +1,25 @@
+minimum_prek_version = "0.5.5"
+default_install_hook_types = ["pre-commit"]
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "check-merge-conflict" },
+  { id = "check-toml" },
+  { id = "check-yaml" },
+  { id = "check-case-conflict" },
+  { id = "check-symlinks" },
+  { id = "detect-private-key" },
+  { id = "check-added-large-files", args = ["--maxkb=2048", "--enforce-all"] },
+]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "rust-format"
+name = "Rust formatting"
+language = "system"
+entry = "cargo fmt --all --check"
+files = '(\.rs$|(^|/)Cargo\.toml$|^rust-toolchain\.toml$)'
+pass_filenames = false
