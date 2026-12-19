@@ -207,7 +207,7 @@ class IncomingSmsTest {
             val summary = "₹1,250.00 debited · Bal ₹8,450.75"
             assertEquals("+1234", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertEquals(summary, notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-            assertEquals("$summary\n\n$first$second", notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+            assertEquals(first + second, notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
             assertEquals(listOf("Mark as read", "Delete"), notice.actions.map { it.title.toString() })
             assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility)
             assertEquals("New message", notice.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
@@ -224,6 +224,17 @@ class IncomingSmsTest {
             assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         }
+    }
+
+    @Test fun expandedMessageKeepsTextBeyondTheCompactPreview() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val body = "First line.\n" + "A line in a long message.\n".repeat(24) + "Last line."
+        PrivateMessageNotifications.post(app, sms = SmsArrival(1, 2, "+1234", body))
+
+        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val notice = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+        assertEquals(body.take(512), notice.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals(body, notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
     }
 
     @Test

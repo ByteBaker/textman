@@ -76,24 +76,14 @@ internal object PrivateMessageNotifications {
                 notice.setPublicVersion(Notification.Builder(context, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_notify_chat)
                     .setContentTitle("New message").build())
-                val preview = when {
-                    hidePreview -> "Open inbox to see"
-                    transaction != null -> visibleSms.body
-                    else -> visibleSms.body.take(512)
-                }
+                val body = if (hidePreview) "Open inbox to see" else visibleSms.body
                 val read = PendingIntent.getBroadcast(context, ID,
                     smsNoticeIntent(context, visibleSms, MarkNotifiedSmsReadReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
                 val delete = PendingIntent.getActivity(context, ID,
                     smsNoticeIntent(context, visibleSms, DeleteNotifiedSmsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-                val summary = transaction?.compactText()
-                val expanded = if (summary == null) preview else buildSpannedString {
-                    append(summary)
-                    append("\n\n")
-                    append(preview)
-                }
                 notice.setContentTitle(if (hidePreview) "Message from $sender" else sender)
-                    .setContentText(summary ?: preview)
-                    .setStyle(Notification.BigTextStyle().bigText(expanded))
+                    .setContentText(transaction?.compactText() ?: body.take(512))
+                    .setStyle(Notification.BigTextStyle().bigText(body))
                     .addAction(action("Mark as read", read))
                     .addAction(action("Delete", delete))
             }
