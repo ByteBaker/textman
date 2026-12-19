@@ -220,8 +220,10 @@ adb install -r app/build/outputs/apk/transport/app-transport.apk
    notification category should pop up with the sender, code, **Copy** and
    **Delete** when Android allows pop-ups. In the expanded shade, check that the
    full message appears without the separate code line. Copy should preserve
-   leading zeros and Delete should remove only that OTP without a prompt. The
-   OTP alert stays hidden on the lock screen. Denying notification permission
+   leading zeros and Delete should remove only that OTP without a prompt.
+   Enable lock-screen notifications and hide sensitive previews in Android
+   settings. With the phone locked, a test OTP should show **New message**.
+   Unlock the phone to see the code and actions. Denying notification permission
    must still allow incoming SMS to be stored.
 4. In **More options → Settings → Inbox Cleanup → Clean up OTPs**, add synthetic
    OTPs of different ages, a message that mentions OTP without giving a code, a

@@ -28,7 +28,7 @@ A free, ad-free Android SMS organizer inspired by Microsoft SMS Organizer. TextM
 | **Lock Archive** | Protect Archive and backup sharing with a TextMan PIN or the phone’s screen lock. Archive locks again when you leave it or switch away from TextMan. |
 | **Hide in Recents** | Hide the app’s preview in Android’s recent apps screen. |
 
-- While your phone is unlocked, OTP alerts can pop up with the sender and code. Expand the alert to read the full message. OTP alerts stay hidden on the lock screen.
+- OTP alerts can pop up with the sender and code. Expand the alert to read the full message. When Android hides sensitive previews, the lock screen shows **New message**.
 - Bank and card alerts summarize recognized amounts, transaction types and balances. Expand the alert for the original text. Your notification preview settings apply to these alerts too.
 - TextMan works offline and keeps the inbox index, drafts and settings in private app storage. [Privacy settings screenshot](docs/images/privacy.png) · [Storage details](docs/design.md#how-a-message-reaches-the-screen)
 

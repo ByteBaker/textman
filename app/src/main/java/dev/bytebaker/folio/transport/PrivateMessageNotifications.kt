@@ -62,20 +62,22 @@ internal object PrivateMessageNotifications {
         val channel = notificationChannel(manager, otp = visibleOtp != null)
         val openInbox = PendingIntent.getActivity(context, ID, Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val lockScreenNotice = Notification.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("New message")
+            .build()
         val notice = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("New message")
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(openInbox)
             .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(lockScreenNotice)
         if (key != null) notice.addExtras(Bundle().apply { putString(MESSAGE_KEY, key) })
         sms?.let { notice.setWhen(it.received) }
         if (visibleOtp == null) {
-            notice.setContentTitle("New message")
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
             if (visibleSms != null) {
-                notice.setPublicVersion(Notification.Builder(context, CHANNEL)
-                    .setSmallIcon(android.R.drawable.stat_notify_chat)
-                    .setContentTitle("New message").build())
                 val body = if (hidePreview) "Open inbox to see" else visibleSms.body
                 val read = PendingIntent.getBroadcast(context, ID,
                     smsNoticeIntent(context, visibleSms, MarkNotifiedSmsReadReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -110,7 +112,6 @@ internal object PrivateMessageNotifications {
                 .setCustomBigContentView(expanded)
                 .setCustomHeadsUpContentView(compact)
                 .setStyle(Notification.DecoratedCustomViewStyle())
-                .setVisibility(Notification.VISIBILITY_SECRET)
                 .setTimeoutAfter(5 * 60_000L)
         }
         return notice.build()
@@ -141,7 +142,6 @@ internal object PrivateMessageNotifications {
             else -> NotificationManager.IMPORTANCE_HIGH
         }
         manager.createNotificationChannel(NotificationChannel(id, if (otp) "OTP alerts" else "Incoming messages", importance).apply {
-            lockscreenVisibility = if (otp) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE
             if (previous != null) {
                 setSound(previous.sound, previous.audioAttributes)
                 vibrationPattern = previous.vibrationPattern
