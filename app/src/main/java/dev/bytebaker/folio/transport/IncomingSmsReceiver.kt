@@ -24,6 +24,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import uniffi.organizer.Category
+import uniffi.organizer.TransactionPreview
 import uniffi.organizer.arrivalNotice
 
 private val receiveIo = Executors.newSingleThreadExecutor()
@@ -144,7 +145,7 @@ internal class IncomingSmsJournal(private val app: Context) : SQLiteOpenHelper(a
 }
 
 internal fun IncomingSmsJournal.flushAndNotify(context: Context, keepRunning: () -> Boolean = { true }) {
-    var regular: SmsArrival? = null
+    var regular: Pair<SmsArrival, TransactionPreview?>? = null
     var otp: OtpArrival? = null
     flush(onDelivered = { sms ->
         runCatching {
@@ -152,13 +153,15 @@ internal fun IncomingSmsJournal.flushAndNotify(context: Context, keepRunning: ()
                 val notice = arrivalNotice(sms.address, sms.body)
                 if (notice.category != Category.PROMOTIONS) {
                     val code = notice.otp
-                    if (code == null) regular = sms else otp = OtpArrival(sms, code)
+                    if (code == null) regular = sms to notice.transaction else otp = OtpArrival(sms, code)
                 }
             }
         }
     }, keepRunning = keepRunning)
     if (!keepRunning() || !context.holdsSmsRole()) return
-    regular?.let { runCatching { PrivateMessageNotifications.post(context, sms = it) } }
+    regular?.let { (sms, transaction) ->
+        runCatching { PrivateMessageNotifications.post(context, sms = sms, transaction = transaction) }
+    }
     otp?.let { runCatching { PrivateMessageNotifications.post(context, it) } }
 }
 

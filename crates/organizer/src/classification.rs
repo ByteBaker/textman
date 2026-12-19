@@ -1,3 +1,4 @@
+use crate::transaction::{TransactionPreview, transaction_preview};
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -222,6 +223,7 @@ pub(super) fn classify_body(address: &str, body: &str) -> Category {
 pub struct ArrivalNotice {
     pub category: Category,
     pub otp: Option<String>,
+    pub transaction: Option<TransactionPreview>,
 }
 
 #[uniffi::export]
@@ -232,7 +234,16 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
     } else {
         verification_code(&address, &body).map(str::to_owned)
     };
-    ArrivalNotice { category, otp }
+    let transaction = if category == Category::Transactions && otp.is_none() {
+        transaction_preview(&body)
+    } else {
+        None
+    };
+    ArrivalNotice {
+        category,
+        otp,
+        transaction,
+    }
 }
 
 #[cfg(test)]

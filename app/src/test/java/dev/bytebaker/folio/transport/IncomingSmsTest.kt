@@ -194,6 +194,38 @@ class IncomingSmsTest {
         assertTrue(contacts.queries.isEmpty())
     }
 
+    @Test fun transactionAlertsShowTheAmountThenExpandToTheOriginalSms() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            val first = "A/c XX4218 debited by INR 1,250.00 via UPI. "
+            val second = "Avl Bal: Rs. 8,450.75. Ref 423652."
+            assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, first, second)))
+            val notice = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            val summary = "₹1,250.00 debited · Bal ₹8,450.75"
+            assertEquals("+1234", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertEquals(summary, notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals("$summary\n\n$first$second", notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+            assertEquals(listOf("Mark as read", "Delete"), notice.actions.map { it.title.toString() })
+            assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility)
+            assertEquals("New message", notice.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertNull(notice.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertNull(notice.publicVersion.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+
+            assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "Rs. 500 ", "will be debited tomorrow.")))
+            val scheduled = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            assertEquals("Rs. 500 will be debited tomorrow.", scheduled.extras.getCharSequence(Notification.EXTRA_TEXT))
+
+            NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
+            assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, first, "$second Thank you.")))
+            val hidden = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        }
+    }
+
     @Test
     @Config(sdk = [28, 34])
     fun newOtpChannelInheritsAQuietSharedSmsChannel() {

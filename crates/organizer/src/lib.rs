@@ -3,6 +3,7 @@ mod classification;
 mod cleanup;
 mod otp;
 mod search;
+mod transaction;
 
 pub use classification::{Category, classify};
 pub use otp::CleanupCandidate;
