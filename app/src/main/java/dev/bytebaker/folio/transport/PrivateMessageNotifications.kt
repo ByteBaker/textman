@@ -12,11 +12,10 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.text.bold
-import androidx.core.text.buildSpannedString
 import dev.bytebaker.folio.MainActivity
 import dev.bytebaker.folio.NotificationPrivacy
 import dev.bytebaker.folio.R
+import dev.bytebaker.folio.businessSenderName
 import dev.bytebaker.folio.isBlockedSender
 import dev.bytebaker.folio.isLockedArchiveSender
 import dev.bytebaker.folio.smsSenderName
@@ -83,9 +82,12 @@ internal object PrivateMessageNotifications {
                     smsNoticeIntent(context, visibleSms, MarkNotifiedSmsReadReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
                 val delete = PendingIntent.getActivity(context, ID,
                     smsNoticeIntent(context, visibleSms, DeleteNotifiedSmsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-                notice.setContentTitle(if (hidePreview) "Message from $sender" else sender)
-                    .setContentText(transaction?.compactText() ?: body.take(512))
-                    .setStyle(Notification.BigTextStyle().bigText(body))
+                val title = if (hidePreview) "Message from $sender" else sender
+                val style = Notification.BigTextStyle().bigText(body)
+                if (transaction != null) style.setBigContentTitle(title)
+                notice.setContentTitle(transaction?.compactTitle() ?: title)
+                    .setContentText(transaction?.compactDetails(businessSenderName(visibleSms.address) ?: sender) ?: body.take(512))
+                    .setStyle(style)
                     .addAction(action("Mark as read", read))
                     .addAction(action("Delete", delete))
             }
@@ -117,18 +119,18 @@ internal object PrivateMessageNotifications {
         return notice.build()
     }
 
-    private fun TransactionPreview.compactText() = buildSpannedString {
-        bold { append(amount) }
-        append(when (kind) {
-            TransactionKind.DEBIT -> " debited"
-            TransactionKind.CREDIT -> " credited"
-            TransactionKind.REFUND -> " refunded"
-            TransactionKind.PAYMENT -> " · Payment confirmed"
-            TransactionKind.FAILED -> " · Payment failed"
-        })
-        if (balance != null) append(" · Bal $balance")
-        else if (accountEnding != null) append(" · ••$accountEnding")
+    private fun TransactionPreview.compactTitle() = when (kind) {
+        TransactionKind.DEBIT -> "$amount debited"
+        TransactionKind.CREDIT -> "$amount credited"
+        TransactionKind.REFUND -> "$amount refunded"
+        TransactionKind.PAYMENT -> "$amount · Payment confirmed"
+        TransactionKind.FAILED -> "$amount · Payment failed"
+        TransactionKind.BILL_DUE -> dueDate?.let { "$amount due · $it" } ?: "$amount due"
     }
+
+    private fun TransactionPreview.compactDetails(sender: String?) = listOfNotNull(
+        sender, balance?.let { "Bal $it" }, accountEnding?.let { "••$it" }, minimumDue?.let { "Min $it" },
+    ).joinToString(" · ")
 
     private fun notificationChannel(manager: NotificationManager, otp: Boolean): String {
         val id = if (otp) OTP_CHANNEL else CHANNEL

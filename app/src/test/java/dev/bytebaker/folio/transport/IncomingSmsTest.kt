@@ -204,9 +204,9 @@ class IncomingSmsTest {
             val second = "Avl Bal: Rs. 8,450.75. Ref 423652."
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, first, second)))
             val notice = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
-            val summary = "₹1,250.00 debited · Bal ₹8,450.75"
-            assertEquals("+1234", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
-            assertEquals(summary, notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals("₹1,250.00 debited", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertEquals("+1234 · Bal ₹8,450.75 · ••4218", notice.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertEquals("+1234", notice.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
             assertEquals(first + second, notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
             assertEquals(listOf("Mark as read", "Delete"), notice.actions.map { it.title.toString() })
             assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility)
@@ -221,6 +221,7 @@ class IncomingSmsTest {
             NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, first, "$second Thank you.")))
             val hidden = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            assertEquals("Message from +1234", hidden.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         }
@@ -235,6 +236,29 @@ class IncomingSmsTest {
         val notice = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
         assertEquals(body.take(512), notice.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertEquals(body, notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+    }
+
+    @Test fun cardStatementUsesTheTotalAndDeadlineInTheCompactAlert() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val sender = "JK-ICICIT-S"
+        val body = "ICICI Bank Credit Card XX4812 Statement is sent to m***@example.com. " +
+            "Total of Rs 12,500.00 or minimum of Rs 580.00 is due by 28-DEC-26."
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                journal.enqueue(ReceivedSms("bill-fixture", sender, body, 1, 9, 0, null), 2)
+                journal.flushAndNotify(app)
+            }
+            val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+            val alert = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            assertEquals("₹12,500.00 due · 28-DEC-26", alert.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertEquals("ICICI Bank · ••4812 · Min ₹580.00", alert.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertEquals(sender, alert.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
+            assertEquals(body, alert.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+            assertEquals("New message", alert.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertNull(alert.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+        }
     }
 
     @Test

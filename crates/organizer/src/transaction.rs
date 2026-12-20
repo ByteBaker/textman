@@ -1,6 +1,8 @@
 use regex::{Regex, RegexSet};
 use std::sync::LazyLock;
 
+mod bill;
+
 #[derive(uniffi::Enum, Debug, PartialEq, Eq)]
 pub enum TransactionKind {
     Debit,
@@ -8,6 +10,7 @@ pub enum TransactionKind {
     Refund,
     Payment,
     Failed,
+    BillDue,
 }
 
 #[derive(uniffi::Record, Debug, PartialEq, Eq)]
@@ -16,27 +19,50 @@ pub struct TransactionPreview {
     pub amount: String,
     pub balance: Option<String>,
     pub account_ending: Option<String>,
+    pub due_date: Option<String>,
+    pub minimum_due: Option<String>,
 }
 
+const AMOUNT_DIGITS: &str = r"[0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?";
 static MONEY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(₹|\b(?:rs\.?|inr|usd|eur|gbp))\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)").unwrap()
+    Regex::new(&format!(
+        r"(?i)(₹|\b(?:rs\.?|inr|usd|eur|gbp))\s*:?\s*({AMOUNT_DIGITS})"
+    ))
+    .unwrap()
 });
+const BALANCE_LABEL: &str =
+    r"\b(?:(?:avl|avail|available|remaining|closing|current)\.?\s*)?(?:bal|balance)\.?";
 static BALANCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?ix)\b(?:(?:avl|avail|available|remaining|closing|current)\.?\s*)?(?:bal|balance)\.?
-        (?:\s+(?:for|in|after)\s+[^.!?\n]{1,48})?\s*(?:is\s*)?[:=]?\s*$",
-    )
+    Regex::new(&format!(
+        r"(?ix){BALANCE_LABEL}(?:\s+(?:for|in|after)\s+[^.!?\n]{{1,48}})?\s*(?:is\s*)?[:=-]?\s*$"
+    ))
+    .unwrap()
+});
+static BARE_BALANCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?ix){BALANCE_LABEL}\s+(?:is\s+)?(?:[:=]\s*|-\s+)?({AMOUNT_DIGITS})"
+    ))
+    .unwrap()
+});
+static BARE_MOVEMENT_AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)\b(?:debited|credited)\s+(?:by|with)\s+({AMOUNT_DIGITS})"
+    ))
     .unwrap()
 });
 static AVAILABLE_LIMIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?ix)\b(?:avl|avail|available|remaining)\.?\s*(?:(?:credit|spend|cash)\s+)?(?:limit|lmt)\.?\s*(?:is\s*)?[:=]?\s*$").unwrap()
 });
 static ACCOUNT_ENDING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?ix)\b(?:a/c|acct|account|card)\s*(?:no\.?\s*)?[:\#-]?\s*(?:[x*•]+\s*|ending\s+(?:in\s+)?)([0-9]{4})\b").unwrap()
+    Regex::new(
+        r"(?ix)\b(?:(?:a/c|acct|account|card)\s*(?:no\.?\s*)?[:\#-]?\s*
+        (?:[x*•]+\s*|ending\s+(?:in\s+)?)|card\s+)([0-9]{4})\b",
+    )
+    .unwrap()
 });
 static MOVEMENT: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
-        r"(?i)\b(?:debited|withdrawn|deducted|spent)\b",
+        r"(?is)\b(?:debited|withdrawn|deducted|spent|(?:amt|amount)\s+sent)\b|\bused\s+(?:₹|rs\.?|inr)\s*[0-9][0-9,.]*\s+on\b.{0,40}\bcard\b",
         r"(?i)\b(?:credited|deposited)\b",
         r"(?i)\b(?:refunded|reversed)\b",
         r"(?i)\b(?:payment|txn|transaction)\b.{0,48}\b(?:failed|declined|unsuccessful)\b",
@@ -75,7 +101,9 @@ fn transaction_kind(body: &str) -> Option<TransactionKind> {
 }
 
 pub(super) fn transaction_preview(body: &str) -> Option<TransactionPreview> {
-    let kind = transaction_kind(body)?;
+    let Some(kind) = transaction_kind(body) else {
+        return bill::preview(body);
+    };
     let mut amount = None;
     let mut balance = None;
     for currency_amount in MONEY.captures_iter(body) {
@@ -85,17 +113,7 @@ pub(super) fn transaction_preview(body: &str) -> Option<TransactionPreview> {
             continue;
         }
         let digits = &currency_amount[2];
-        if body[token.end()..].starts_with(char::is_alphanumeric)
-            || digits
-                .split_once('.')
-                .is_some_and(|(_, cents)| cents.len() > 2)
-        {
-            return None;
-        }
-        let money = match currency_amount[1].to_ascii_uppercase().as_str() {
-            "₹" | "RS" | "RS." | "INR" => format!("₹{digits}"),
-            code => format!("{code} {digits}"),
-        };
+        let money = format_amount(Some(&currency_amount[1]), digits, &body[token.end()..])?;
         let field = if BALANCE.is_match(label) {
             &mut balance
         } else {
@@ -106,20 +124,52 @@ pub(super) fn transaction_preview(body: &str) -> Option<TransactionPreview> {
             return None;
         }
     }
+    for (pattern, field) in [
+        (&*BARE_MOVEMENT_AMOUNT, &mut amount),
+        (&*BARE_BALANCE, &mut balance),
+    ] {
+        for raw in pattern.captures_iter(body) {
+            let digits = raw.get(1)?;
+            let money = format_amount(None, digits.as_str(), &body[digits.end()..])?;
+            if field.replace(money).is_some() {
+                return None;
+            }
+        }
+    }
     let amount = amount?;
-    let mut endings = ACCOUNT_ENDING
-        .captures_iter(body)
-        .map(|capture| capture.extract::<1>().1[0]);
-    let account_ending = endings
-        .next()
-        .filter(|first| endings.all(|other| other == *first))
-        .map(str::to_owned);
     Some(TransactionPreview {
         kind,
         amount,
         balance,
-        account_ending,
+        account_ending: account_ending(body),
+        due_date: None,
+        minimum_due: None,
     })
+}
+
+fn format_amount(currency: Option<&str>, digits: &str, suffix: &str) -> Option<String> {
+    if suffix.starts_with(char::is_alphanumeric)
+        || digits
+            .split_once('.')
+            .is_some_and(|(_, cents)| cents.len() > 2)
+    {
+        return None;
+    }
+    Some(match currency.map(str::to_ascii_uppercase).as_deref() {
+        Some("₹" | "RS" | "RS." | "INR") => format!("₹{digits}"),
+        Some(code) => format!("{code} {digits}"),
+        None => digits.to_owned(),
+    })
+}
+
+fn account_ending(body: &str) -> Option<String> {
+    let mut endings = ACCOUNT_ENDING
+        .captures_iter(body)
+        .map(|capture| capture.extract::<1>().1[0]);
+    endings
+        .next()
+        .filter(|first| endings.all(|other| other == *first))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -146,6 +196,19 @@ mod tests {
         assert_eq!(card.balance, None);
         assert_eq!(card.account_ending.as_deref(), Some("4218"));
 
+        let bare =
+            transaction_preview("A/C X4218 debited by 450.0 via UPI. Avl Bal 1422.21.").unwrap();
+        assert_eq!(bare.amount, "450.0");
+        assert_eq!(bare.balance.as_deref(), Some("1422.21"));
+        assert_eq!(
+            account_ending("On Example Bank Card 4218"),
+            Some("4218".into())
+        );
+        assert_eq!(
+            account_ending("On Example Bank Card 1234567890124218"),
+            None
+        );
+
         for (body, kind, amount) in [
             (
                 "INR1200 credited to A/C x4218.",
@@ -166,6 +229,21 @@ mod tests {
                 "Payment of ₹450 was declined.",
                 TransactionKind::Failed,
                 "₹450",
+            ),
+            (
+                "Amt Sent Rs:166.50\nFrom A/C *4218\nTo Example",
+                TransactionKind::Debit,
+                "₹166.50",
+            ),
+            (
+                "Used Rs30.00\nOn Example Bank Card 4218",
+                TransactionKind::Debit,
+                "₹30.00",
+            ),
+            (
+                "INR 500 debited. Avl Bal- INR 2,000.",
+                TransactionKind::Debit,
+                "₹500",
             ),
         ] {
             let receipt = transaction_preview(body).unwrap();
