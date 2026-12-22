@@ -261,6 +261,51 @@ class IncomingSmsTest {
         }
     }
 
+    @Test fun railAlertsSummarizeTicketsAndRedactTravelDetailsOnTheLockScreen() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val booking = "PNR-0123456789\nTrn:12345 Dt:28-12-26 Dep.Time-07:05 Hrs. " +
+            "Frm ABC to XYZ Cls:3A P1-B2,21"
+        val cancellation = "PNR 0123456789 ticket cancelled. Amt 1,250.50 will be refunded within 3-7 days."
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                fun receive(key: String, sender: String, body: String): Notification {
+                    journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
+                    journal.flushAndNotify(app)
+                    return requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+                }
+
+                val booked = receive("rail-booked", "AX-IRSMSA-S", booking)
+                assertEquals("Ticket booked · ABC → XYZ", booked.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("28-12-26 07:05 · Train 12345 · B2/21 · PNR 0123456789",
+                    booked.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals("AX-IRSMSA-S", booked.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
+                assertEquals(booking, booked.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+
+                val cancelled = receive("rail-cancelled", "AX-IRCTCI-S", cancellation)
+                assertEquals("Ticket cancelled · Refund 1,250.50", cancelled.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("PNR 0123456789", cancelled.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals(cancellation, cancelled.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                for ((alert, label) in listOf(booked to "Ticket booked", cancelled to "Ticket cancelled")) {
+                    assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+                    val redacted = requireNotNull(alert.publicVersion)
+                    assertEquals(label, redacted.extras.getCharSequence(Notification.EXTRA_TITLE))
+                    assertNull(redacted.extras.getCharSequence(Notification.EXTRA_TEXT))
+                    assertNull(redacted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                    assertTrue(redacted.actions.isNullOrEmpty())
+                }
+
+                NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
+                val hidden = receive("rail-hidden", "AX-IRSMSA-S", booking)
+                assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                assertEquals("New message", hidden.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+            }
+        }
+    }
+
     @Test
     @Config(sdk = [28, 34])
     fun newOtpChannelInheritsAQuietSharedSmsChannel() {

@@ -2,6 +2,7 @@ mod backup;
 mod classification;
 mod cleanup;
 mod otp;
+mod rail;
 mod search;
 mod transaction;
 

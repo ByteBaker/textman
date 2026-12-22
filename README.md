@@ -30,6 +30,7 @@ A free, ad-free Android SMS organizer inspired by Microsoft SMS Organizer. TextM
 
 - OTP alerts can pop up with the sender and code. Expand the alert to read the full message. When Android hides sensitive previews, the lock screen shows **New message**.
 - Bank and card alerts summarize recognized transfers, payments and bills. When stated, a bill preview shows the total, payment deadline and minimum due. Expand the alert for the original text. Your notification preview settings apply to these alerts too.
+- Railway alerts summarize recognized bookings, chart updates, and cancellations. The compact view can show the route, journey time, seats, or refund. When Android hides sensitive previews, the lock screen shows the ticket status alone.
 - TextMan works offline and keeps the inbox index, drafts and settings in private app storage. [Privacy settings screenshot](docs/images/privacy.png) · [Storage details](docs/design.md#how-a-message-reaches-the-screen)
 
 ## Get started

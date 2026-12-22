@@ -46,7 +46,7 @@ private val senderNames = buildMap {
     brand("India Post Payments Bank", "IPBMSG")
     brand("IndusInd Bank", "INDUSB")
     brand("IDFC FIRST Bank", "IDFCFB", "IDFCBK")
-    brand("Indian Railways", "IRCTC", "IRCTCS", "IRCTCI", "IRSMSA")
+    brand("Indian Railways", "IRCTC", "IRCTCS", "IRCTCI", "IRCTCR", "IRSMSA", "IRCRIS")
     brand("India Post", "INDPOST", "INPOST", "IPOST")
     brand(
         "Jio",

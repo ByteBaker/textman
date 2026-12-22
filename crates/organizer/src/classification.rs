@@ -1,3 +1,4 @@
+use crate::rail::{TicketPreview, ticket_preview};
 use crate::transaction::{TransactionPreview, transaction_preview};
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use serde::{Deserialize, Serialize};
@@ -224,6 +225,7 @@ pub struct ArrivalNotice {
     pub category: Category,
     pub otp: Option<String>,
     pub transaction: Option<TransactionPreview>,
+    pub ticket: Option<TicketPreview>,
 }
 
 #[uniffi::export]
@@ -234,7 +236,17 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
     } else {
         verification_code(&address, &body).map(str::to_owned)
     };
-    let transaction = if category == Category::Transactions && otp.is_none() {
+    let ticket = if category != Category::Promotions && otp.is_none() {
+        ticket_preview(&address, &body)
+    } else {
+        None
+    };
+    let category = if ticket.is_some() {
+        Category::Transactions
+    } else {
+        category
+    };
+    let transaction = if category == Category::Transactions && otp.is_none() && ticket.is_none() {
         transaction_preview(&body)
     } else {
         None
@@ -243,6 +255,7 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
         category,
         otp,
         transaction,
+        ticket,
     }
 }
 

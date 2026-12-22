@@ -19,6 +19,8 @@ import dev.bytebaker.folio.businessSenderName
 import dev.bytebaker.folio.isBlockedSender
 import dev.bytebaker.folio.isLockedArchiveSender
 import dev.bytebaker.folio.smsSenderName
+import uniffi.organizer.TicketKind
+import uniffi.organizer.TicketPreview
 import uniffi.organizer.TransactionKind
 import uniffi.organizer.TransactionPreview
 
@@ -32,7 +34,10 @@ internal object PrivateMessageNotifications {
     private const val MESSAGE_KEY = "message_key"
     private val postedKeys = mutableMapOf<Int, String?>()
 
-    fun post(context: Context, otp: OtpArrival? = null, sms: SmsArrival? = otp?.sms, transaction: TransactionPreview? = null) {
+    private data class Summary(val title: String, val text: String, val publicTitle: String = "New message")
+
+    fun post(context: Context, otp: OtpArrival? = null, sms: SmsArrival? = otp?.sms,
+        transaction: TransactionPreview? = null, ticket: TicketPreview? = null) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -50,20 +55,24 @@ internal object PrivateMessageNotifications {
             val visibleOtp = otp?.takeIf { visibleSms != null && !hidePreview }
             val id = if (visibleOtp == null) ID else OTP_ID
             val key = visibleSms?.notificationKey()?.toString()
-            val visibleTransaction = transaction?.takeIf { visibleSms != null && !hidePreview }
-            manager.notify(id, buildNotice(context, manager, sms, visibleSms, visibleOtp, sender, key, hidePreview, visibleTransaction))
+            val summary = if (visibleSms != null && !hidePreview) {
+                ticket?.summary() ?: transaction?.let {
+                    Summary(it.compactTitle(), it.compactDetails(businessSenderName(visibleSms.address) ?: sender))
+                }
+            } else null
+            manager.notify(id, buildNotice(context, manager, sms, visibleSms, visibleOtp, sender, key, hidePreview, summary))
             postedKeys[id] = key
         }
     }
 
     private fun buildNotice(context: Context, manager: NotificationManager, sms: SmsArrival?, visibleSms: SmsArrival?,
-        visibleOtp: OtpArrival?, sender: String?, key: String?, hidePreview: Boolean, transaction: TransactionPreview?): Notification {
+        visibleOtp: OtpArrival?, sender: String?, key: String?, hidePreview: Boolean, summary: Summary?): Notification {
         val channel = notificationChannel(manager, otp = visibleOtp != null)
         val openInbox = PendingIntent.getActivity(context, ID, Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val lockScreenNotice = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("New message")
+            .setContentTitle(summary?.publicTitle ?: "New message")
             .build()
         val notice = Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
@@ -84,9 +93,9 @@ internal object PrivateMessageNotifications {
                     smsNoticeIntent(context, visibleSms, DeleteNotifiedSmsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
                 val title = if (hidePreview) "Message from $sender" else sender
                 val style = Notification.BigTextStyle().bigText(body)
-                if (transaction != null) style.setBigContentTitle(title)
-                notice.setContentTitle(transaction?.compactTitle() ?: title)
-                    .setContentText(transaction?.compactDetails(businessSenderName(visibleSms.address) ?: sender) ?: body.take(512))
+                if (summary != null) style.setBigContentTitle(title)
+                notice.setContentTitle(summary?.title ?: title)
+                    .setContentText(summary?.text ?: body.take(512))
                     .setStyle(style)
                     .addAction(action("Mark as read", read))
                     .addAction(action("Delete", delete))
@@ -131,6 +140,32 @@ internal object PrivateMessageNotifications {
     private fun TransactionPreview.compactDetails(sender: String?) = listOfNotNull(
         sender, balance?.let { "Bal $it" }, accountEnding?.let { "••$it" }, minimumDue?.let { "Min $it" },
     ).joinToString(" · ")
+
+    private fun TicketPreview.summary(): Summary {
+        val label = when (kind) {
+            TicketKind.BOOKED -> "Ticket booked"
+            TicketKind.WAITLISTED -> "Ticket waitlisted"
+            TicketKind.RAC -> "RAC ticket"
+            TicketKind.CHART_PREPARED -> "Train chart prepared"
+            TicketKind.STATUS_UPDATE -> "Ticket status update"
+            TicketKind.CANCELLED -> "Ticket cancelled"
+            TicketKind.PARTLY_CANCELLED -> "Ticket partly cancelled"
+            TicketKind.TRAIN_CANCELLED -> "Train cancelled"
+        }
+        val refundLabel = if (noRefund) "No refund" else refund?.let { "Refund $it" }
+        val heading = listOfNotNull(label, refundLabel ?: route).joinToString(" · ")
+        val trainLabel = train?.let { "Train $it" }
+        val pnrLabel = "PNR $pnr"
+        val details = when (kind) {
+            TicketKind.CANCELLED, TicketKind.PARTLY_CANCELLED, TicketKind.TRAIN_CANCELLED ->
+                listOfNotNull(pnrLabel, trainLabel)
+            else -> {
+                val schedule = listOfNotNull(date, departure).joinToString(" ").takeIf(String::isNotEmpty)
+                listOfNotNull(schedule, boarding?.let { "Board $it" }, trainLabel, seat, pnrLabel)
+            }
+        }
+        return Summary(heading, details.joinToString(" · "), label)
+    }
 
     private fun notificationChannel(manager: NotificationManager, otp: Boolean): String {
         val id = if (otp) OTP_CHANNEL else CHANNEL

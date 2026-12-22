@@ -23,8 +23,8 @@ pub struct TransactionPreview {
     pub minimum_due: Option<String>,
 }
 
-const AMOUNT_DIGITS: &str = r"[0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?";
-static MONEY: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) const AMOUNT_DIGITS: &str = r"[0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?";
+pub(super) static MONEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"(?i)(₹|\b(?:rs\.?|inr|usd|eur|gbp))\s*:?\s*({AMOUNT_DIGITS})"
     ))
@@ -147,7 +147,7 @@ pub(super) fn transaction_preview(body: &str) -> Option<TransactionPreview> {
     })
 }
 
-fn format_amount(currency: Option<&str>, digits: &str, suffix: &str) -> Option<String> {
+pub(super) fn format_amount(currency: Option<&str>, digits: &str, suffix: &str) -> Option<String> {
     if suffix.starts_with(char::is_alphanumeric)
         || digits
             .split_once('.')
