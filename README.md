@@ -1,44 +1,64 @@
-# TextMan
-
-Free, ad-free SMS for Android. Keep personal conversations separate, see the useful part of a text at a glance, and clear old codes on your terms.
-
 <p align="center">
-  <img src="docs/store/inbox.jpg" width="216" alt="Modern inbox showing the Personal tab first">
-  <img src="docs/store/otp-expiry.jpg" width="216" alt="Inbox Cleanup with automatic expiry for OTP-only texts">
-  <img src="docs/store/privacy.jpg" width="216" alt="Privacy settings for message previews, Archive and Recents">
+  <img src="docs/images/textman.svg" width="72" alt="">
 </p>
 
-## Features
-
-| | |
-| --- | --- |
-| **A quieter inbox** | Personal, Transactions, Promotions and Starred. See familiar business names and logos. Promotions arrive silently. |
-| **Alerts at a glance** | See codes, bank and bill amounts, rail updates, deliveries and supported missed calls. Expand to read the SMS. Delete from the alert with a short Undo window. |
-| **Inbox cleanup** | Review old OTPs or filter by business sender. Set automatic expiry for OTP-only texts, including just newly received codes. Cleanup skips starred and archived messages. |
-| **Private by design** | Pick whose notification previews to show. Hide TextMan in Recents and protect Archive with a PIN or your phone’s screen lock. All organization runs on your device. |
-| **Search** | Find messages even with a typo or words in a different order. Codes and phone numbers stay exact. |
-| **Make it yours** | Choose Classic or Modern, light or dark, and your accent and text size. Setup previews the choices as you make them. |
-| **Back up or move in** | Back up daily or weekly on this phone. Keep only the latest copy or save earlier versions. Share a file or restore from TextMan and SMS Backup & Restore XML. |
-
-<details>
-<summary>More screenshots</summary>
+<h1 align="center">TextMan</h1>
 
 <p align="center">
-  <img src="docs/store/sender-names.jpg" width="216" alt="Transactions inbox with business sender names and logos">
-  <img src="docs/store/otp-cleanup.jpg" width="216" alt="Old verification texts ready for review in Inbox Cleanup">
-  <img src="docs/store/dark-mode.jpg" width="216" alt="Conversation in the Modern dark theme">
-  <img src="docs/store/setup.jpg" width="216" alt="First-run setup previewing the Modern appearance">
-  <img src="docs/store/backup.jpg" width="216" alt="Backup schedule, last backup and retention options">
+  Free, open-source SMS for Android. All sorting happens on your phone.<br>
+  No ads, no account, no internet permission.
+</p>
+
+<p align="center">
+  <strong>Android 9+ · ARM64 · Preview</strong><br>
+  <a href="docs/build.md#try-the-apk-on-a-phone">Install</a> ·
+  <a href="docs/readiness.md">Release status</a> ·
+  <a href="LICENSE">GPLv3+</a>
+</p>
+
+<p align="center">
+  <img src="docs/store/inbox.jpg" width="23%" alt="Personal inbox in the Modern layout">
+  <img src="docs/store/otp-cleanup.jpg" width="23%" alt="Review OTP messages before deletion">
+  <img src="docs/store/otp-expiry.jpg" width="23%" alt="OTP expiry picker with six hours selected">
+  <img src="docs/store/privacy.jpg" width="23%" alt="Notification previews, Archive lock and Recents privacy">
+</p>
+
+## Inbox
+
+- **Personal** opens first. Swipe to Transactions, Promotions or Starred. Promotions stay silent.
+- **Business threads** group related sender IDs by name and folder, with logos where available.
+- **Alerts** show copyable OTPs, payments, bills, train tickets, deliveries and missed calls. Expand for the full SMS. Deleting from an alert gives you eight seconds to undo.
+- **Search** handles typos and reordered words. Numbers and codes stay exact.
+- **Compose** a draft, schedule a text, choose a SIM or turn on delivery reports.
+
+## Cleanup and privacy
+
+- **Inbox Cleanup** skips starred and archived texts. Review OTPs or filter by business.
+- **Set OTP expiry** for standalone codes from 1 hour to 90 days. **New OTPs only** keeps existing texts.
+- **Hide notification previews** for selected people or everyone. Hide TextMan in Recents.
+- **Lock Archive** with a PIN or your phone’s screen lock.
+- **Back up** manually, daily or weekly. Keep one copy or all. Restore from `.folio` or SMS Backup & Restore XML.
+
+<details>
+<summary>More screenshots · Business senders, dark mode, setup and backups</summary>
+
+<p align="center">
+  <img src="docs/store/sender-names.jpg" width="23%" alt="Transactions grouped by business">
+  <img src="docs/store/dark-mode.jpg" width="23%" alt="Conversation in dark mode">
+  <img src="docs/store/setup.jpg" width="23%" alt="Live appearance preview during setup">
+  <img src="docs/store/backup.jpg" width="23%" alt="Last backup, schedule and retention settings">
 </p>
 
 </details>
 
-## Get started
+## Setup
 
-1. Install TextMan on an **ARM64 phone with Android 9 or later**. [Build and install](docs/build.md#try-the-apk-on-a-phone)
-2. Use setup to choose an appearance and set permissions. Make TextMan the default SMS app for incoming alerts, cleanup, and restore.
-3. Open **Settings → Inbox Cleanup** to review old texts, or **Settings → Privacy** to manage what appears outside the inbox.
+1. Preview Classic and Modern layouts, light and dark modes, accent color and text size.
+2. Allow SMS access. Make TextMan your default for alerts, cleanup and restore.
+3. Open **Settings** for Inbox Cleanup, Privacy, permissions and your blocklist.
 
-## Development
+Uninstalling removes local backups. Use **Share backup** to save an unencrypted `.folio` copy elsewhere first.
 
-[Build, sign and test](docs/build.md) · [Design and storage](docs/design.md) · [Sender and classification research](docs/parity.md#inbox-cleanup-and-classification) · [Sender artwork credits](app/src/main/assets/licenses/sender-logos.md) · [GPL-3.0-or-later](LICENSE)
+---
+
+[Build, test and sign](docs/build.md) · [Kotlin and Rust architecture](docs/design.md) · [Sender rules](docs/parity.md#sender-names-and-categories) · [Artwork credits](app/src/main/assets/licenses/sender-logos.md)

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="72" height="72">
+  <title>TextMan</title>
+  <circle cx="54" cy="54" r="36" fill="#FFF8E8"/>
+  <rect x="29" y="29" width="50" height="50" rx="11" fill="#125D54"/>
+  <path d="M41 47h26M41 61h26" stroke="#FFF8E8" stroke-width="6" stroke-linecap="round"/>
+</svg>
