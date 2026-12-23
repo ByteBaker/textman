@@ -1,6 +1,7 @@
 package dev.bytebaker.folio
 
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -31,8 +32,12 @@ private fun BackupInfo.label(): String {
 }
 
 @Composable
-internal fun BackupSettings(model: InboxModel, openFile: () -> Unit, onClose: () -> Unit) {
+internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore, openFile: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
+    val app = context.applicationContext
+    val activity = LocalActivity.current
+    var settings by remember { mutableStateOf<SettingsBackup?>(null) }
+    var settingsMessage by remember { mutableStateOf("") }
     val store = remember(context) { SmsBackup(context) }
     val schedule = remember(context) { BackupSchedule(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -54,17 +59,18 @@ internal fun BackupSettings(model: InboxModel, openFile: () -> Unit, onClose: ()
         onDispose { snapshot?.close() }
     }
 
-    fun runTask(error: String, task: suspend () -> Unit) {
+    fun runTask(error: String, forSettings: Boolean = false, task: suspend () -> Unit) {
         if (busy) return
         busy = true
         message = ""
+        settingsMessage = ""
         scope.launch {
             try {
                 task()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                message = error
+                if (forSettings) settingsMessage = error else message = error
             } finally {
                 busy = false
             }
@@ -82,12 +88,23 @@ internal fun BackupSettings(model: InboxModel, openFile: () -> Unit, onClose: ()
     }
 
     fun review(uri: Uri? = null, older: BackupInfo? = null) {
-        runTask("Couldn’t open the backup. Choose a TextMan or SMS Backup & Restore file.") {
+        runTask("Couldn’t open the backup. Choose an SMS backup XML file.") {
             pending = store.preview(uri, older)
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) review(uri)
+    }
+    val exportSettings = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { uri ->
+        if (uri != null) runTask("Couldn’t export settings.", forSettings = true) {
+            withContext(Dispatchers.IO) { SettingsBackup.capture(app).write(app, uri) }
+            settingsMessage = "Settings exported"
+        }
+    }
+    val importSettings = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runTask("Choose a TextMan settings XML file.", forSettings = true) {
+            settings = withContext(Dispatchers.IO) { SettingsBackup.read(app, uri) }
+        }
     }
     val phone = model.source == InboxSource.PHONE && model.canReadPhone()
     val ready = phone && !model.loadingHistory && !model.loading
@@ -145,13 +162,58 @@ internal fun BackupSettings(model: InboxModel, openFile: () -> Unit, onClose: ()
                 if (catalog.older.isNotEmpty()) {
                     TextButton(enabled = ready && !busy, onClick = { showingHistory = true }) { Text("Backup history") }
                 }
-                TextButton(enabled = ready && !busy, onClick = { picker.launch(arrayOf("*/*")) }) {
+                TextButton(enabled = ready && !busy, onClick = { picker.launch(arrayOf("application/xml", "text/xml")) }) {
                     Text("Restore from file")
                 }
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         TextButton(enabled = !busy, onClick = openFile) { Text("Open SMS backup (XML)") }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text("TextMan settings", style = MaterialTheme.typography.titleMedium)
+        if (NotificationPrivacy(app).senders.isNotEmpty()) {
+            Text("Settings XML includes numbers with hidden previews.", style = MaterialTheme.typography.bodySmall)
+        }
+        if (settingsMessage.isNotEmpty()) Text(settingsMessage, style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !busy, onClick = {
+                exportSettings.launch("TextMan-settings.xml")
+            }) { Text("Export settings") }
+            OutlinedButton(enabled = !busy, onClick = {
+                importSettings.launch(arrayOf("application/xml", "text/xml"))
+            }) { Text("Import settings") }
+        }
+    }
+    settings?.let { incoming ->
+        AlertDialog(
+            onDismissRequest = { settings = null },
+            title = { Text("Replace settings?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${incoming.layout.label} · ${incoming.theme.label} · ${incoming.size.label}")
+                    Text("Notification previews · ${incoming.audience.label}")
+                    Text("Automatic backup · ${incoming.cadence.label}")
+                    if (incoming.latestOnly) Text("The next backup replaces earlier copies.")
+                    Text("OTP expiry · ${incoming.expiry.label}" + if (incoming.newOnly) " · New OTPs only" else "")
+                    if (incoming.expiry != OtpRetention.OFF && !incoming.newOnly)
+                        Text("Older OTP texts will also expire.", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = { Button(onClick = {
+                settings = null
+                runTask("Couldn’t import settings.", forSettings = true) {
+                    incoming.restore(app)
+                    activity?.runOnUiThread {
+                        appearance.reload()
+                        appearance.applyWindow(activity)
+                    }
+                    cadence = schedule.cadence
+                    latestOnly = store.keepLatestOnly
+                    settingsMessage = "Settings imported"
+                }
+            }) { Text("Import") } },
+            dismissButton = { TextButton(onClick = { settings = null }) { Text("Cancel") } },
+        )
     }
     if (choosingCadence) AlertDialog(onDismissRequest = { choosingCadence = false },
         title = { Text("Automatic backup") },
@@ -200,7 +262,7 @@ internal fun BackupSettings(model: InboxModel, openFile: () -> Unit, onClose: ()
             title = { Text("Restore to this phone?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (preview.xml) "${preview.info.messageCount()} from XML" else preview.info.label())
+                    Text("${preview.info.messageCount()} from XML")
                     Text("TextMan will add missing SMS to the phone inbox. Existing messages will stay in place.")
                     if (!canWrite) {
                         Text("To restore messages, choose TextMan as your default SMS app. It will receive new SMS.")

@@ -16,7 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import java.io.ByteArrayInputStream
-import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -89,12 +89,17 @@ class SmsBackupTest {
             val send = requireNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
             assertEquals(Intent.ACTION_SEND, send.action)
             val uri = requireNotNull(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
-            assertTrue(requireNotNull(uri.lastPathSegment).matches(Regex("TextMan-.+\\.folio")))
+            assertTrue(requireNotNull(uri.lastPathSegment).matches(Regex("TextMan-.+\\.xml")))
             assertEquals("TextMan SMS backup", send.clipData?.description?.label)
             assertEquals(uri, send.clipData?.getItemAt(0)?.uri)
             assertEquals("${app.packageName}.backups", uri.authority)
             requireNotNull(app.contentResolver.openInputStream(uri)).use {
-                assertEquals("Folio SMS 1", DataInputStream(it).readUTF())
+                assertEquals("application/xml", send.type)
+                val xml = it.bufferedReader().readText()
+                assertTrue(xml.startsWith("<?xml"))
+                assertTrue(xml.contains("<smses count=\"2\""))
+                assertTrue(xml.contains("date_sent=\"530\""))
+                requireNotNull(uniffi.organizer.openBackup(xml.toByteArray())).close()
             }
             assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
             assertEquals(0, send.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -102,7 +107,7 @@ class SmsBackupTest {
             val original = runBlocking { store.preview(uri).use { it.info } }
             assertEquals(2, original.count)
             assertThrows(IllegalArgumentException::class.java) {
-                FileProvider.getUriForFile(app, requireNotNull(uri.authority), File(app.noBackupFilesDir, "messages.folio"))
+                FileProvider.getUriForFile(app, requireNotNull(uri.authority), File(app.noBackupFilesDir, "messages.xml"))
             }
             provider.delete(Sms.CONTENT_URI, "_id = 1", null)
             ui.onNodeWithText("Restore last backup").performClick()
@@ -144,6 +149,91 @@ class SmsBackupTest {
         }
     }
 
+    @Test fun settingsXmlIsSeparateAndRequiresConfirmationBeforeRestoringJobs() = runBlocking {
+        val app = ui.activity.application
+        val uri = Uri.parse("content://files/TextMan-settings.xml")
+        val resolver = shadowOf(app.contentResolver)
+        val bytes = java.io.ByteArrayOutputStream()
+        resolver.registerOutputStream(uri, bytes)
+        val expected = SettingsBackup.capture(app).copy(
+            layout = InterfaceStyle.MODERN, theme = ThemeMode.DARK, size = MessageTextSize.LARGE,
+            hideRecents = true, audience = PreviewAudience.EXCEPT, hidden = setOf("+12025550123"),
+            reports = true, latestOnly = false, cadence = BackupCadence.WEEKLY, expiry = OtpRetention.DAY, newOnly = true)
+        expected.restore(app)
+        app.getSharedPreferences("archive", 0).edit().putString("pin_hash", "never-share").commit()
+        visible("Allow SMS access")
+        ui.onNodeWithContentDescription("More options").performClick()
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("Backup & restore").performClick()
+        fun choose(label: String, action: String) {
+            ui.onNodeWithText(label).performScrollTo().performClick()
+            ui.runOnIdle {
+                val activity = shadowOf(ui.activity)
+                val picker = activity.nextStartedActivityForResult.intent
+                assertEquals(action, picker.action)
+                activity.receiveResult(picker, Activity.RESULT_OK, Intent().setData(uri))
+            }
+        }
+        choose("Export settings", Intent.ACTION_CREATE_DOCUMENT)
+        visible("Settings exported")
+        val xml = bytes.toString("UTF-8")
+        assertTrue(xml.contains("<textman-settings"))
+        assertFalse(xml.contains("never-share"))
+        assertFalse(xml.contains("<sms"))
+        val before = expected.copy(layout = InterfaceStyle.CLASSIC, cadence = BackupCadence.OFF,
+            expiry = OtpRetention.OFF, newOnly = false, reports = false)
+        before.restore(app)
+        fun select() {
+            resolver.registerInputStream(uri, ByteArrayInputStream(bytes.toByteArray()))
+            choose("Import settings", Intent.ACTION_OPEN_DOCUMENT)
+            visible("Replace settings?")
+        }
+        select()
+        ui.onNodeWithText("Cancel").performClick()
+        assertEquals(before, SettingsBackup.capture(app))
+        select()
+        ui.onNodeWithText("Import").performClick()
+        visible("Settings imported")
+        assertEquals(expected, SettingsBackup.capture(app))
+        assertTrue(OtpCleanupSchedule(app).expiry.startsAt > 0)
+        assertEquals("never-share", app.getSharedPreferences("archive", 0).getString("pin_hash", null))
+        for (bad in listOf("<smses/>", xml.replace("WEEKLY", "UNKNOWN"), "<!DOCTYPE settings>" + xml, xml + "<extra/>")) {
+            resolver.registerInputStream(uri, ByteArrayInputStream(bad.toByteArray()))
+            assertThrows(Exception::class.java) { SettingsBackup.read(app, uri) }
+        }
+        assertEquals(expected, SettingsBackup.capture(app))
+    }
+
+    @Test fun oldPrivateSnapshotsMigrateOnlyAfterAnXmlRoundTrip() = runBlocking {
+        val app = ui.activity.application
+        val old = File(app.noBackupFilesDir, "messages.folio")
+        val data = java.io.ByteArrayOutputStream()
+        DataOutputStream(data).use { out ->
+            out.writeUTF("Folio SMS 1")
+            out.writeLong(500L)
+            out.writeByte(1); out.writeLong(400L); out.writeLong(300L)
+            for (field in listOf("Shop", "<&> \"Tea\" 🫖\n\tDone")) {
+                val bytes = field.toByteArray()
+                out.writeInt(bytes.size)
+                out.write(bytes)
+            }
+            out.writeByte(2); out.writeByte(0)
+        }
+        val store = SmsBackup(app)
+        val bytes = data.toByteArray()
+        old.writeBytes(bytes)
+        assertNull(store.latest())
+        assertTrue(old.exists())
+        old.writeBytes(bytes + java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+        val info = requireNotNull(store.latest())
+        assertEquals(500L, info.created)
+        assertFalse(old.exists())
+        store.preview().use {
+            assertEquals(info, it.info)
+            assertTrue(it.file.readText().contains("&lt;&amp;"))
+        }
+    }
+
     @Test fun restorePreservesRepeatedTextsAndExistingFlagsAcrossRetryAndRejectsDamagedFiles() {
         val app = ui.activity.application
         shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
@@ -158,9 +248,9 @@ class SmsBackupTest {
             provider.add(5, "Bank", "Delayed", 300, 1, 1, sent = 200)
             val info = runBlocking { store.create() }
             provider.delete(Sms.CONTENT_URI, "_id NOT IN (2, 5)", null)
-            val file = File(app.noBackupFilesDir, "messages.folio")
+            val file = File(app.noBackupFilesDir, "messages.xml")
             val original = file.readBytes()
-            val uri = Uri.parse("content://files/received.folio")
+            val uri = Uri.parse("content://files/received.xml")
             val resolver = shadowOf(app.contentResolver)
             resolver.registerInputStream(uri, ByteArrayInputStream(original.copyOf(original.size - 1)))
             assertThrows(Exception::class.java) { runBlocking { store.preview(uri) } }
@@ -196,6 +286,25 @@ class SmsBackupTest {
             assertThrows(IllegalArgumentException::class.java) { runBlocking { store.create() } }
             assertEquals(info, runBlocking { store.latest() })
             assertArrayEquals(original, file.readBytes())
+        }
+    }
+
+    @Test fun xmlRestoreStreamsPastTheViewerLimitAndRejectsChangedContents() = runBlocking {
+        val app = ui.activity.application
+        val store = SmsBackup(app)
+        val uri = Uri.parse("content://files/archive.xml")
+        val row = """<sms address="Shop" type="1" date="1" read="1" body="Tea"/>"""
+        val xml = "<smses>" + row.repeat(10_001) + "</smses>"
+        shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(xml.toByteArray()))
+        store.preview(uri).use { assertEquals(10_001, it.info.count) }
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Shop", "Tea", 1, 1, 1)
+            store.create()
+            val file = File(app.noBackupFilesDir, "messages.xml")
+            file.writeText(file.readText().replace("Tea", "Pie"))
+            assertNull(store.latest())
         }
     }
 
@@ -332,7 +441,7 @@ class SmsBackupTest {
             assertEquals(BackupCatalog(latest, listOf(first)), store.catalog())
 
             // An invalid UTF-8 byte in the newest file must not hide the good historical copy.
-            val file = File(app.noBackupFilesDir, "messages.folio")
+            val file = File(app.noBackupFilesDir, "messages.xml")
             val damaged = file.readBytes()
             damaged[damaged.toString(Charsets.ISO_8859_1).indexOf("Second")] = 0xff.toByte()
             file.writeBytes(damaged)

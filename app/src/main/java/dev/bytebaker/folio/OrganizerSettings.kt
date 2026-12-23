@@ -47,7 +47,7 @@ internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model
         Text(page.title, fontSize = 22.sp)
     }
     when (page) {
-        SettingsPage.BACKUP -> BackupSettings(model, openFile, onClose = { onPage(null) })
+        SettingsPage.BACKUP -> BackupSettings(model, store, openFile, onClose = { onPage(null) })
         SettingsPage.BLOCKLIST -> BlocklistScreen(model)
         SettingsPage.PREVIEW_SENDERS -> PreviewSenderSettings()
         else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

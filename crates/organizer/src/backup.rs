@@ -1,6 +1,12 @@
 use crate::{Message, PhoneSms};
 use quick_xml::{Reader, events::Event};
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    fs::File,
+    io::{BufRead, BufReader},
+    sync::{Arc, Mutex},
+};
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const INVALID: &str = "Invalid SMS backup";
@@ -15,11 +21,6 @@ pub struct XmlSms {
     pub outgoing: bool,
     pub read: bool,
     pub locked: bool,
-}
-
-#[uniffi::export]
-pub fn read_sms_backup_xml(bytes: Vec<u8>) -> Option<Vec<XmlSms>> {
-    read_xml(&bytes).ok()
 }
 
 pub fn read_backup(bytes: &[u8]) -> Result<Vec<Message>, &'static str> {
@@ -46,77 +47,170 @@ fn read_xml(bytes: &[u8]) -> Result<Vec<XmlSms>, &'static str> {
     if bytes.len() > MAX_BYTES {
         return Err("Backup exceeds 8 MiB");
     }
-    let mut reader = Reader::from_str(std::str::from_utf8(bytes).map_err(|_| INVALID)?);
-    reader.config_mut().expand_empty_elements = true;
-    reader.config_mut().check_comments = true;
-    reader.config_mut().trim_text(true);
+    let mut xml = SmsXml::new(bytes, 10_000);
+    xml.batch(usize::MAX)
+}
 
-    let mut messages = Vec::new();
-    let mut ordinal = 0;
-    let mut depth = 0;
-    let mut in_mms = false;
-    let mut closed = false;
-    loop {
-        let first = reader.buffer_position() == 0;
-        match reader.read_event().map_err(|_| INVALID)? {
-            Event::Decl(decl) if first => {
-                let encoding = decl.encoding().transpose().map_err(|_| INVALID)?;
-                if decl.version().map_err(|_| INVALID)?.as_ref() != b"1.0"
-                    || encoding.is_some_and(|name| !name.eq_ignore_ascii_case(b"UTF-8"))
-                {
-                    return Err(INVALID);
-                }
-            }
-            // Some backups include a stylesheet hint. Never open it.
-            Event::PI(pi) if depth == 0 && !closed && pi.target() == b"xml-stylesheet" => {}
-            Event::Comment(_) => {}
-            Event::Start(tag) => {
-                depth += 1;
-                match (depth, tag.name().as_ref()) {
-                    (1, b"smses") if !closed => {}
-                    (2, b"sms" | b"mms") => {
-                        ordinal += 1;
-                        if ordinal > 10_000 {
-                            return Err("Backup exceeds 10,000 records");
-                        }
-                        in_mms = tag.name().as_ref() == b"mms";
-                    }
-                    (3 | 4, _) if in_mms => {}
-                    _ => return Err(INVALID),
-                }
-                let mut fields = HashMap::new();
-                for (index, attr) in tag.attributes().enumerate() {
-                    let attr = attr.map_err(|_| INVALID)?;
-                    let Cow::Borrowed(raw) = attr.value else {
-                        return Err(INVALID);
-                    };
-                    if index >= 128 || raw.contains(&b'<') {
-                        return Err(INVALID);
-                    }
-                    let key = std::str::from_utf8(attr.key.into_inner()).map_err(|_| INVALID)?;
-                    // Keep literal line breaks in SMS bodies as well as escaped ones.
-                    let raw = std::str::from_utf8(raw).map_err(|_| INVALID)?;
-                    let value = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
-                    if !value.chars().all(xml_character) {
-                        return Err(INVALID);
-                    }
-                    fields.insert(key, value);
-                }
-                if depth == 2 && !in_mms {
-                    messages.extend(sms(ordinal, fields)?);
-                }
-            }
-            Event::End(_) => {
-                depth -= 1;
-                closed = depth == 0;
-            }
-            Event::Eof if closed && !messages.is_empty() => return Ok(messages),
-            // Reject DTDs, entity declarations, content outside attributes and incomplete files.
-            _ => return Err(INVALID),
-        }
+// Restore files live in private staging. Keep the bounded in-memory viewer and
+// the streaming restore on the same parser, including MMS and RCS exclusions.
+#[derive(uniffi::Object)]
+pub struct BackupReader(Mutex<SmsXml<BufReader<File>>>);
+
+#[uniffi::export]
+pub fn open_sms_xml_file(path: String) -> Option<Arc<BackupReader>> {
+    let file = File::open(path).ok()?;
+    if file.metadata().ok()?.len() > 128 * 1024 * 1024 {
+        return None;
+    }
+    Some(Arc::new(BackupReader(Mutex::new(SmsXml::new(
+        BufReader::new(file),
+        250_000,
+    )))))
+}
+
+#[uniffi::export]
+impl BackupReader {
+    pub fn next_batch(&self) -> Option<Vec<XmlSms>> {
+        self.0.lock().ok()?.batch(128).ok()
+    }
+    pub fn backup_date(&self) -> i64 {
+        self.0.lock().unwrap().created
+    }
+    pub fn checksum(&self) -> Option<String> {
+        self.0.lock().ok()?.checksum.clone()
     }
 }
 
+struct SmsXml<R> {
+    reader: Reader<R>,
+    limit: i64,
+    ordinal: i64,
+    depth: usize,
+    in_mms: bool,
+    closed: bool,
+    any_sms: bool,
+    created: i64,
+    checksum: Option<String>,
+    expected: Option<i64>,
+}
+
+impl<R: BufRead> SmsXml<R> {
+    fn new(input: R, limit: i64) -> Self {
+        let mut reader = Reader::from_reader(input);
+        reader.config_mut().expand_empty_elements = true;
+        reader.config_mut().check_comments = true;
+        reader.config_mut().trim_text(true);
+        Self {
+            reader,
+            limit,
+            ordinal: 0,
+            depth: 0,
+            in_mms: false,
+            closed: false,
+            any_sms: false,
+            created: 0,
+            checksum: None,
+            expected: None,
+        }
+    }
+    fn batch(&mut self, limit: usize) -> Result<Vec<XmlSms>, &'static str> {
+        let mut messages = Vec::new();
+        let mut buf = Vec::new();
+        let reader = &mut self.reader;
+        loop {
+            buf.clear();
+            let first = reader.buffer_position() == 0;
+            let event = reader.read_event_into(&mut buf).map_err(|_| INVALID)?;
+            std::str::from_utf8(event.as_ref()).map_err(|_| INVALID)?;
+            match event {
+                Event::Decl(decl) if first => {
+                    let encoding = decl.encoding().transpose().map_err(|_| INVALID)?;
+                    if decl.version().map_err(|_| INVALID)?.as_ref() != b"1.0"
+                        || encoding.is_some_and(|name| !name.eq_ignore_ascii_case(b"UTF-8"))
+                    {
+                        return Err(INVALID);
+                    }
+                }
+                // Some backups include a stylesheet hint. Never open it.
+                Event::PI(pi)
+                    if self.depth == 0 && !self.closed && pi.target() == b"xml-stylesheet" => {}
+                Event::Comment(_) => {}
+                Event::Start(tag) => {
+                    self.depth += 1;
+                    match (self.depth, tag.name().as_ref()) {
+                        (1, b"smses") if !self.closed => {}
+                        (2, b"sms" | b"mms") => {
+                            self.ordinal += 1;
+                            if self.ordinal > self.limit {
+                                return Err(INVALID);
+                            }
+                            self.in_mms = tag.name().as_ref() == b"mms";
+                        }
+                        (3 | 4, _) if self.in_mms => {}
+                        _ => return Err(INVALID),
+                    }
+                    let mut fields = HashMap::new();
+                    for (index, attr) in tag.attributes().enumerate() {
+                        let attr = attr.map_err(|_| INVALID)?;
+                        let Cow::Borrowed(raw) = attr.value else {
+                            return Err(INVALID);
+                        };
+                        if index >= 128 || raw.contains(&b'<') {
+                            return Err(INVALID);
+                        }
+                        let key =
+                            std::str::from_utf8(attr.key.into_inner()).map_err(|_| INVALID)?;
+                        // Keep literal line breaks in SMS bodies as well as escaped ones.
+                        let raw = std::str::from_utf8(raw).map_err(|_| INVALID)?;
+                        let value = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
+                        if !value.chars().all(xml_character) {
+                            return Err(INVALID);
+                        }
+                        fields.insert(key, value);
+                    }
+                    if self.depth == 1 {
+                        self.created = fields
+                            .get("backup_date")
+                            .and_then(|v| timestamp(v).ok())
+                            .unwrap_or_default();
+                        self.checksum = fields.remove("textman_checksum").map(Cow::into_owned);
+                        if self.checksum.is_some() {
+                            self.expected = Some(
+                                fields
+                                    .get("count")
+                                    .ok_or(INVALID)?
+                                    .parse()
+                                    .map_err(|_| INVALID)?,
+                            );
+                        }
+                    } else if self.depth == 2
+                        && !self.in_mms
+                        && let Some(row) = sms(self.ordinal, fields)?
+                    {
+                        self.any_sms = true;
+                        messages.push(row);
+                        if messages.len() == limit {
+                            return Ok(messages);
+                        }
+                    }
+                }
+                Event::End(_) => {
+                    self.depth = self.depth.checked_sub(1).ok_or(INVALID)?;
+                    self.closed = self.depth == 0;
+                }
+                Event::Eof
+                    if self.closed
+                        && self.any_sms
+                        && self.expected.is_none_or(|n| n == self.ordinal) =>
+                {
+                    return Ok(messages);
+                }
+                // Reject DTDs, entity declarations, content outside attributes and incomplete files.
+                _ => return Err(INVALID),
+            }
+        }
+    }
+}
 // XML 1.0 also restricts characters introduced by numeric references.
 fn xml_character(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..)
@@ -214,7 +308,7 @@ mod tests {
     fn xml_restore_keeps_provider_flags_and_both_dates() {
         let row = SMS.replace(" read=", " date_sent=\"1700000000000\" locked=\"1\" read=");
         let xml = format!("<smses>{row}{SMS}<mms/></smses>");
-        let rows = read_sms_backup_xml(xml.into_bytes()).unwrap();
+        let rows = read_xml(xml.as_bytes()).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].received_at, 1_700_000_000_123);
         assert_eq!(rows[0].sent_at, 1_700_000_000_000);
@@ -222,10 +316,7 @@ mod tests {
         assert!(!rows[0].read);
         assert_eq!(rows[1].sent_at, 0);
         assert!(!rows[1].locked);
-        assert!(
-            read_sms_backup_xml(format!("<smses>{row}<sms type='1'/></smses>").into_bytes())
-                .is_none()
-        );
+        assert!(read_xml(format!("<smses>{row}<sms type='1'/></smses>").as_bytes()).is_err());
     }
 
     #[test]
@@ -263,6 +354,28 @@ mod tests {
         ] {
             assert!(read_backup(xml.as_bytes()).is_err(), "{xml}");
         }
+    }
+
+    #[test]
+    fn restore_streams_large_inboxes_and_checks_the_final_record() {
+        let xml = format!("<smses backup_date='100'>{}</smses>", SMS.repeat(10_001));
+        let mut input = SmsXml::new(xml.as_bytes(), 250_000);
+        let mut count = 0;
+        loop {
+            let batch = input.batch(128).unwrap();
+            if batch.is_empty() {
+                break;
+            }
+            assert!(batch.len() <= 128);
+            assert_eq!(batch[0].id, count + 1);
+            count += batch.len() as i64;
+        }
+        assert_eq!(count, 10_001);
+        assert_eq!(input.created, 100);
+        let bad = format!("<smses>{SMS}<sms type='1'/></smses>");
+        let mut input = SmsXml::new(bad.as_bytes(), 250_000);
+        assert_eq!(input.batch(1).unwrap().len(), 1);
+        assert!(input.batch(1).is_err());
     }
 
     #[test]
