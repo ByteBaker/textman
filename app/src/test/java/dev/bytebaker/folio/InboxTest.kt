@@ -1223,7 +1223,7 @@ class InboxTest {
     }
 
     @Test
-    fun anOldOlaOtpMovesFromPersonalAndAppearsInCleanup() {
+    fun oldShortCodesAndOlaOtpLeavePersonalButOnlyTheOtpAppearsInCleanup() {
         val app = ui.activity.application
         val store = SyntheticSmsProvider().also { fixture = it }
         ShadowContentResolver.registerProviderInternal("sms", store)
@@ -1231,22 +1231,28 @@ class InboxTest {
         val body = "<#> DO NOT SHARE: 0428 is the ACCOUNT PASSWORD for your OlaCabs account. " +
             "Keep this OTP to yourself for account safety.AbcDefGh123"
         store.add(1, sender, body, 1_697_000_000_000L, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(2, "5676766", "Your card is ready", 2L, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(3, "5676766", "OK", 3L, Sms.MESSAGE_TYPE_SENT, 1)
+        store.add(4, "50350555", "Your food is on its way", 4L, Sms.MESSAGE_TYPE_INBOX, 1)
         val snapshot = PhoneSmsStore(app).snapshot(null, true, CancellationSignal())
         val messages = checkNotNull(snapshot.messages)
         val grouping = PhoneNumberGrouping.read(app)
-        val personal = byteArrayOf(1)
+        val personal = ByteArray(messages.size) { 1 }
         openGroupedPhoneInbox(messages, "", personal, grouping.aliases(messages)).use { old ->
             assertEquals(Category.PERSONAL, old.lastReceivedFolder())
             InboxIndex(app).sync(snapshot.signature, "", personal, old.phoneIndex(),
                 messages, grouping.fingerprint)
         }
         OrganizerDatabase(app).use { helper ->
-            helper.writableDatabase.execSQL("UPDATE folioSnapshot SET labels = ?", arrayOf(personal))
+            helper.writableDatabase.execSQL("UPDATE folioSnapshot SET labels = ?", arrayOf(byteArrayOf(0, 6) + personal))
         }
 
         grantPhoneAccess()
         ui.onNodeWithText("Transactions").performClick()
         shown(sender)
+        shown("5676766")
+        shown("OK")
+        shown("50350555")
         ui.onNodeWithText("Transactions").assertIsSelected()
         ui.onNodeWithText("Personal").performClick()
         shown("No messages in Personal")

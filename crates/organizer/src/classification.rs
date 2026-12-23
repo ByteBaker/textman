@@ -205,6 +205,7 @@ pub(super) fn financial_update(body: &str) -> bool {
 }
 
 pub(super) fn classify_body(address: &str, body: &str) -> Category {
+    let address = address.trim();
     let registered = registered_header(address).is_some();
     if (MOVEMENT.is_match(body) && AMOUNT.is_match(body))
         || PAYMENT_STATUS.is_match(body)
@@ -215,7 +216,9 @@ pub(super) fn classify_body(address: &str, body: &str) -> Category {
         Category::Transactions
     } else if OFFERS.is_match(body) || (registered && REGISTERED_OFFERS.is_match(body)) {
         Category::Promotions
-    } else if registered {
+    } else if registered
+        || ((1..9).contains(&address.len()) && address.bytes().all(|b| b.is_ascii_digit()))
+    {
         Category::Transactions
     } else {
         Category::Personal
@@ -296,6 +299,26 @@ mod tests {
         let service = arrival_notice("XX-SHOP-S".into(), "25% off today. OTP: 0428".into());
         assert_eq!(service.category, Category::Transactions);
         assert_eq!(service.otp.as_deref(), Some("0428"));
+    }
+
+    #[test]
+    fn only_bare_numbers_shorter_than_nine_digits_default_to_transactions() {
+        for address in ["1", "12345", "5676766", " 50350555 "] {
+            assert_eq!(
+                classify_body(address, "Hello"),
+                Category::Transactions,
+                "{address}"
+            );
+        }
+        for address in ["", "   ", "+6835000", "503A0555", "123456789", "9876543210"] {
+            assert_eq!(
+                classify_body(address, "Hello"),
+                Category::Personal,
+                "{address}"
+            );
+        }
+        let promo = arrival_notice("5676766".into(), "Get 30% off today".into());
+        assert_eq!(promo.category, Category::Promotions);
     }
 
     #[test]

@@ -10,7 +10,7 @@ import uniffi.organizer.PhoneSms
 import uniffi.organizer.Row
 
 // Increment when a classifier update can change a previously cached category.
-private const val CATEGORY_RULE_VERSION: Byte = 6
+private const val CATEGORY_RULE_VERSION: Byte = 7
 
 internal const val INBOX_SUMMARY_QUERY = """SELECT c.conversationCategory, m.address, substr(m.text, 1, 160), c.latestTimeStamp,
     c.unreadCount, s.messageId IS NOT NULL, m.messageId
