@@ -1,0 +1,4 @@
+<!-- Fill the small notification icon by trimming the adaptive icon's safe area. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/textman_mark"
+    android:inset="-40%" />

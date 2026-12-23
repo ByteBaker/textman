@@ -41,6 +41,11 @@ import uniffi.organizer.TransactionPreview
 
 internal data class OtpArrival(val sms: SmsArrival, val code: String, val delivery: DeliveryPreview? = null)
 
+internal fun textManNotification(context: Context, channel: String): Notification.Builder =
+    Notification.Builder(context, channel)
+        .setSmallIcon(R.drawable.textman_notification)
+        .setColor(context.getColor(R.color.textman_icon_foreground))
+
 internal object PrivateMessageNotifications {
     internal const val CHANNEL = "received_messages"
     internal const val OTP_CHANNEL = "verification_codes"
@@ -108,12 +113,10 @@ internal object PrivateMessageNotifications {
             else Intent().setClassName(context, noticeInboxComponent(context)).setData(visibleSms.notificationKey())
         val openInbox = PendingIntent.getActivity(context, ID,
             openIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-        val lockScreenNotice = Notification.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+        val lockScreenNotice = textManNotification(context, channel)
             .setContentTitle(summary?.publicTitle ?: "New message")
             .build()
-        val notice = Notification.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+        val notice = textManNotification(context, channel)
             .setContentTitle("New message")
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(openInbox)

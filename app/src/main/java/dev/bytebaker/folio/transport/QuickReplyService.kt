@@ -39,7 +39,7 @@ internal fun notifyCallDraft(context: Context, id: String) {
         .apply { lockscreenVisibility = Notification.VISIBILITY_SECRET })
     val open = Intent(context, SmsComposeActivity::class.java)
         .setData(Uri.Builder().scheme("folio-draft").authority(id).build()).putExtra(EXTRA_DRAFT_ID, id)
-    val notification = Notification.Builder(context, DRAFT_CHANNEL).setSmallIcon(android.R.drawable.stat_notify_chat)
+    val notification = textManNotification(context, DRAFT_CHANNEL)
         .setContentTitle("SMS draft saved")
         .setContentText(context.getString(R.string.draft_saved_action, context.getString(R.string.app_name)))
         .setVisibility(Notification.VISIBILITY_SECRET).setAutoCancel(true)

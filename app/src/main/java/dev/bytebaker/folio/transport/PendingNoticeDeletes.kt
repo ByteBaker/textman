@@ -150,8 +150,7 @@ internal object PendingNoticeDeletes {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Message actions", NotificationManager.IMPORTANCE_LOW))
         val channel = manager.getNotificationChannel(CHANNEL) ?: return false
         if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
-        val notice = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+        val notice = textManNotification(context, CHANNEL)
             .setContentTitle(title)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setTimeoutAfter(duration)

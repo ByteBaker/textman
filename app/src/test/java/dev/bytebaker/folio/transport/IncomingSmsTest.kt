@@ -176,6 +176,10 @@ class IncomingSmsTest {
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "OTP: ", "004281")))
             val otp = requireNotNull(notices.message(PrivateMessageNotifications.OTP_ID))
             val card = requireNotNull(otp.contentView).apply(app, FrameLayout(app))
+            for (alert in listOf(regular, regular.publicVersion, otp, otp.publicVersion)) {
+                assertEquals(R.drawable.textman_notification, alert.smallIcon.resId)
+                assertEquals(app.getColor(R.color.textman_icon_foreground), alert.color)
+            }
             assertEquals(PrivateMessageNotifications.CHANNEL, regular.channelId)
             assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel(regular.channelId).importance)
             assertEquals(PrivateMessageNotifications.OTP_CHANNEL, otp.channelId)
