@@ -5,7 +5,8 @@
 <h1 align="center">TextMan</h1>
 
 <p align="center">
-  Free, open-source SMS for Android. Sorted on your phone.<br>
+  A privacy-first SMS app for Android. Free and open source.<br>
+  TextMan automatically separates personal texts from transaction alerts and promotions.<br>
   No ads, no account, no internet permission.
 </p>
 
