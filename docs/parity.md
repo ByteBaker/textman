@@ -110,6 +110,14 @@ The network prefix and category suffix can vary. Case variants need their own
 entry because two spellings can belong to different companies. Bare numbers,
 body text, and contact names cannot trigger a logo.
 
+The same lookup serves the conversation list and the open thread. Paytm Payments
+Bank, HDFC Life and SBI General Insurance use different icons from the other
+services in their families. [Flipkart SuperCoins](https://offers.cleartrip.com/supercoins/)
+has its own entry even when a reward comes through Cleartrip. Other examples
+include [Sanchar Saathi](https://sancharsaathi.gov.in/) and
+[Royal Sundaram rail insurance](https://www.royalsundaram.in/press-release/irctc-pr-article).
+All icons ship with the app. Looking up a sender never contacts an image service.
+
 The [catalog](../app/src/main/java/dev/bytebaker/folio/SenderNames.kt) uses the
 [TRAI list](https://trai.gov.in/node/7411), [Vi register](https://www.vilpower.in/reports/vilpower/TRAI-HEADER-REPORT-13-Jun-2022.pdf),
 and recurring business signatures for additional aliases. These are display

@@ -48,7 +48,7 @@ class InboxIndexTest {
             val messages = checkNotNull(snapshot.messages)
             val grouping = PhoneNumberGrouping("IN")
             val previous = java.security.MessageDigest.getInstance("SHA-256")
-                .digest("phone-groups-v4:IN".toByteArray())
+                .digest("phone-groups-v5:IN".toByteArray())
             openPhoneInbox(messages, "").use { separate ->
                 syncAndCompare(snapshot, separate, grouping = previous)
                 assertNull(index.read(separate.phoneChanges()!!, grouping.fingerprint)!!.rows)

@@ -16,7 +16,7 @@ internal fun senderAlias(address: String, country: String): String? =
 internal class PhoneNumberGrouping(private val country: String) {
     // Bump when phone normalization or business aliases change so cached rows are rebuilt.
     val fingerprint: ByteArray = MessageDigest.getInstance("SHA-256")
-        .digest("phone-groups-v5:$country".toByteArray())
+        .digest("phone-groups-v6:$country".toByteArray())
 
     fun aliases(messages: List<PhoneSms>, ruleAddresses: List<String> = emptyList()): Map<String, String> = buildMap {
         for (address in (messages.asSequence().map { it.address } + ruleAddresses.asSequence()).distinct()) {

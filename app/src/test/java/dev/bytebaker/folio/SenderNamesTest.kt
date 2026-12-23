@@ -29,6 +29,9 @@ class SenderNamesTest {
             "AZ-EXCITE" to "Excitel",
             "AZ-LEOBIZ-S" to "Excitel",
             "AZ-TNCRMA" to "Croma",
+            "AD-SPCOIN-S" to "Flipkart SuperCoins",
+            "JM-RSHCLR" to "Royal Sundaram",
+            "JX-ISATHI-G" to "Sanchar Saathi",
             "AZ-INDIGO" to "IndiGo",
             "AZ-Indigo" to "Indigo",
         )) {
@@ -39,6 +42,8 @@ class SenderNamesTest {
     @Test fun conversationAliasesRespectServiceAndHeaderBoundaries() {
         assertEquals("AX-ICICIB-T".senderKey("IN"), "JD-ICICIT-S".senderKey("IN"))
         assertEquals("AX-AKASA-T".senderKey("IN"), "VM-AKASAA-S".senderKey("IN"))
+        assertEquals("AD-SPCOIN-S".senderKey("IN"), "AX-SPCOIN".senderKey("IN"))
+        assertNotEquals("AD-SPCOIN-S".senderKey("IN"), "AX-FLPKRT".senderKey("IN"))
         assertEquals("JD-JIOCPN-P".senderKey("IN"), "MYJIO".senderKey("IN"))
         assertNotEquals("JD-JIOCPN-P".senderKey("IN"), "JM-JIOMRT-S".senderKey("IN"))
         for (unknown in listOf("AX-Indigo-S", "VM-ICICIP-T", "620016", "Unlisted")) {
@@ -52,7 +57,7 @@ class SenderNamesTest {
         assertEquals(R.drawable.sender_paytm, senderLogo("AD-PAYTMC-S"))
         assertNull(senderLogo("CBSSBI"))
         assertNull(senderLogo("VM-cbssbi-T"))
-        assertNull(senderLogo("AD-PAYTMB-S"))
+        assertEquals(R.drawable.sender_paytmbank, senderLogo("AD-PAYTMB-S"))
         assertEquals(R.drawable.sender_jiomart, senderLogo("JK-JIOMRT-S"))
         assertEquals("JioMart", knownBusinessSenderName("JK-JIOMRT-S"))
         assertEquals("Jio Payments Bank", knownBusinessSenderName("AD-JIOPBS-S"))
@@ -66,9 +71,23 @@ class SenderNamesTest {
         assertEquals("Jio", businessSenderName("JK-JIOMRT-S"))
         assertEquals("Paytm Payments Bank", knownBusinessSenderName("AD-PAYTMB-S"))
         assertEquals("Paytm", businessSenderName("AD-PAYTMB-S"))
-        for (unknown in listOf("AX-JIOXXX-S", "VM-ICICIP-T", "VM-HDFCLI-S", "VM-AIRBNK-T", "AX-Indigo-S",
+        for (unknown in listOf("AX-JIOXXX-S", "VM-ICICIP-T", "VM-HDFCLX-S", "VM-AIRBNK-T", "AX-Indigo-S",
             "VM-SBICRD-S", "VM-JIOAPP-X", "Jio")) assertNull(unknown, senderLogo(unknown))
         assertNull(senderLogo("+15550100223"))
+    }
+
+    @Test fun relatedServicesHaveDistinctIcons() {
+        for ((first, second) in listOf(
+            "AD-SBIGEN-S" to "JD-SBIUPI-T",
+            "VM-HDFCLI-S" to "AD-HDFCBK-T",
+            "AX-PYTMBK-S" to "JD-PAYTMC-P",
+            "AD-NSDLCD-T" to "JD-NSDLDP-T",
+            "AD-NSDLCD-T" to "AX-NIRSMS-S",
+        )) {
+            assertNotEquals(first, checkNotNull(senderLogo(first)), checkNotNull(senderLogo(second)))
+        }
+        assertNull(senderLogo("AX-iONEMG-S"))
+        assertNull(senderLogo("VM-SFXDEL-X"))
     }
 
     @Test fun serviceAliasesShareTheSameLogoAcrossNetworksAndCategories() {
@@ -81,6 +100,11 @@ class SenderNamesTest {
             R.drawable.sender_icici to listOf("AX-ICICIB-T", "AX-ICIOTP", "VM-ICICIT-T"),
             R.drawable.sender_pharmeasy to listOf("AX-PHRMSY-S", "JD-PHEASY-P"),
             R.drawable.sender_airtel to listOf("AX-AIRINF-S", "VM-AIRTEL-P"),
+            R.drawable.sender_shadowfax to listOf("AX-SFXDEL-S", "AD-SFXEXP", "VM-SFXREV-T"),
+            R.drawable.sender_hdfclife to listOf("AD-HDFCLI-S", "JD-HDFCLE-P", "AX-HDFCPN"),
+            R.drawable.sender_hpcl to listOf("AX-HPCLCC-S", "JD-HPGASA", "AD-HPGASa-S"),
+            R.drawable.sender_onemg to listOf("AX-iOneMG-S", "VD-IONEMG-P"),
+            R.drawable.sender_excitel to listOf("AX-EXCITE", "AD-LEOBIZ-P"),
             R.drawable.sender_delhivery to listOf("AM-DLHVRY", "VM-DELVRY-S"),
         )) {
             for (address in aliases) assertEquals(address, logo, senderLogo(address))

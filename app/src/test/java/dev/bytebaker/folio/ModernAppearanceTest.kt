@@ -252,7 +252,18 @@ class ModernAppearanceTest {
         val headers = listOf("JIONEW", "JIOMRT", "PAYTMC", "SBIBNK", "INPOST", "DLHVRY", "VFCARE", "AIRTEL",
             "HDFCBK", "ICICIT", "AXISBK", "PHONPE", "SWIGGY", "AMZBMS", "RZRPAY", "IndiGo",
             "AKASAA", "BSNLIN", "CLRTRP", "FLPKRT", "INDBNK", "PHRMSY", "IRCTCi", "JIOPBL",
-            "NEUTTN")
+            "NEUTTN", "SPCOIN", "RSHCLR", "ISATHI",
+            "SFXDEL", "EPFOHO", "TVSMOT", "EKARTL", "VAAHAN", "TNCRMA", "EXCITE", "ITDCPC",
+            "ASTERL", "NEUXTW", "BLUDRT", "CDSLEV", "BEFOXY", "PAYTMB", "BFLFIN", "EUREKA",
+            "LICIND", "TCSPSK", "WELNEX", "HDFCLE", "DTPLUS", "JUSPAY", "PKLABS", "XBALRT",
+            "CKYCR", "OLACAB", "AJIOIN", "CIBILA", "MOBKAR", "NCHSMS", "RAPIDO", "IONEMG",
+            "TNIHCL", "WAREIQ", "BSCPHL", "BPCLIN", "CALHLT", "DOTGOI", "HIBLLP", "MYNTRA",
+            "NIRSMS", "NBHOME", "ONSRTY", "SBIGEN", "TRAIND", "UIICHO", "YESBNK", "AIIMSJ",
+            "BHIMAP", "BSELTD", "CLOVED", "CROWNT", "DOMINO", "GOCLRS", "UPGOVT", "GYFTRR",
+            "ILOMBD", "LIBGEN", "NSESMS", "NDMAEW", "PBSORT", "PAYUMN", "RCLCOR", "MYCLIQ",
+            "GRSDTH", "UIDAI", "EKVACH", "IDELTA", "NSDLDP", "NSDLCD",
+        )
+        for (header in headers) checkNotNull(senderLogo("AX-$header-S")) { header }
         ui.runOnIdle {
             ui.activity.setContent {
                 CompositionLocalProvider(LocalInterfaceStyle provides InterfaceStyle.MODERN, LocalSenderLogos provides true) {
