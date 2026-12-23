@@ -1148,6 +1148,7 @@ class InboxTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun copiesOnlyTheRequestedCodeFromAnIncomingText() {
         shown("Allow SMS access")
         val clipboard = ui.activity.getSystemService(ClipboardManager::class.java)
@@ -1161,10 +1162,20 @@ class InboxTest {
         ui.onNodeWithText("Transactions").performClick()
         shown("City Power")
         ui.onNodeWithText("City Power").performClick()
-        shown("Copy OTP")
-        ui.onAllNodesWithText("Copy OTP").assertCountEquals(1)
+        val body = "OTP: 004281. Ref 987654. Amount ₹2,500."
+        shown(body)
+        ui.onNodeWithText("Copy OTP").assertDoesNotExist()
+        val message = ui.onNodeWithText(body, useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        message.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val result = layouts.single()
+        assertTrue(result.layoutInput.text.spanStyles.any { it.start == 5 && it.end == 11 &&
+            it.item.textDecoration == androidx.compose.ui.text.style.TextDecoration.Underline })
+        message.performTouchInput { click(result.getBoundingBox(7).center) }
+        shown("004281")
+        ui.onNodeWithText("Call").assertIsDisplayed()
         ui.runOnIdle { assertEquals("unchanged", clipboard.primaryClip!!.getItemAt(0).text) }
-        ui.onNodeWithText("Copy OTP").performClick()
+        ui.onNodeWithText("Copy").performClick()
         ui.runOnIdle {
             val copied = requireNotNull(clipboard.primaryClip)
             assertEquals("004281", copied.getItemAt(0).text)
@@ -1188,7 +1199,8 @@ class InboxTest {
         ui.onNodeWithText("Transactions").performClick()
         shown("OTP: 004281")
         ui.onNodeWithText(number).performClick()
-        shown("Copy OTP")
+        shown("OTP: 004281")
+        ui.onNodeWithText("Copy OTP").assertDoesNotExist()
         ui.onNodeWithText("Meet at six").assertDoesNotExist()
         ui.onNodeWithContentDescription("Back to inbox").performClick()
         ui.onNodeWithText("Personal").performClick()
@@ -1530,7 +1542,7 @@ class InboxTest {
         shown("Archive sender")
         option("Unread only")
         shown("Archive sender")
-        option("Mark All As Read")
+        option("Mark all as read")
         ui.onNodeWithText("Mark as read").performClick()
         shown("No matching messages")
         ui.onNodeWithContentDescription("Back to inbox").performClick()

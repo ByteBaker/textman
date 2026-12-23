@@ -36,23 +36,40 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal data class MessageLink(val text: String, val uri: Uri) {
+internal data class MessageLink(val text: String, val uri: Uri, val sensitive: Boolean = false) {
     val isPhone: Boolean get() = uri.scheme == "tel"
 }
 
 private fun messageLinks(body: String, verificationCode: String?): List<AnnotatedString.Range<MessageLink>> {
     val matches = SpannableString(body)
     Linkify.addLinks(matches, Linkify.WEB_URLS or Linkify.PHONE_NUMBERS)
-    return matches.getSpans(0, body.length, URLSpan::class.java).mapNotNull { span ->
+    val links = matches.getSpans(0, body.length, URLSpan::class.java).mapNotNull { span ->
         val start = matches.getSpanStart(span)
         val end = matches.getSpanEnd(span)
         val link = MessageLink(body.substring(start, end), Uri.parse(span.url))
         when (link.uri.scheme) {
             "http", "https" -> AnnotatedString.Range(link, start, end)
-            "tel" -> if (link.text == verificationCode) null else AnnotatedString.Range(link, start, end)
+            "tel" -> AnnotatedString.Range(link, start, end)
             else -> null
         }
+    }.toMutableList()
+    // Linkify misses short codes. Never turn digits within a URL or a longer number into a separate target.
+    if (!verificationCode.isNullOrEmpty()) {
+        val code = Regex("(?<![0-9])" + Regex.escape(verificationCode) + "(?![0-9])")
+        for (match in code.findAll(body)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            val existing = links.firstOrNull { start < it.end && end > it.start }
+            if (existing != null) {
+                if (!existing.item.isPhone || existing.item.text != verificationCode) continue
+                links.remove(existing)
+            }
+            val link = MessageLink(verificationCode, Uri.fromParts("tel", verificationCode, null), sensitive = true)
+            links.add(AnnotatedString.Range(link, start, end))
+        }
+        links.sortBy { it.start }
     }
+    return links
 }
 
 @Composable
@@ -125,8 +142,8 @@ internal fun MessageLinkActions(link: MessageLink, onDismiss: () -> Unit) {
         title = { Text(link.text, maxLines = 3, overflow = TextOverflow.Ellipsis) },
         dismissButton = {
             TextButton(onClick = {
-                copyText(context, if (link.isPhone) "Phone number" else "Link",
-                    if (link.isPhone) link.text else link.uri.toString(), sensitive = false)
+                copyText(context, if (link.sensitive) "Verification code" else if (link.isPhone) "Phone number" else "Link",
+                    if (link.isPhone) link.text else link.uri.toString(), sensitive = link.sensitive)
                 onDismiss()
             }) { Text("Copy") }
         },

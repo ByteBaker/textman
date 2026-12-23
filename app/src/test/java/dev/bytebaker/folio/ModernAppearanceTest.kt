@@ -45,9 +45,7 @@ class ModernAppearanceTest {
         val store = AppearanceStore(ui.activity)
         val classicNight = store.palette(true)
         assertEquals(InterfaceStyle.CLASSIC, store.interfaceStyle)
-        assertFalse(store.senderLogos)
         store.chooseInterfaceStyle(InterfaceStyle.MODERN)
-        assertTrue(store.senderLogos)
         val modernNight = store.palette(true)
         assertTrue(modernNight.surface != classicNight.surface)
         assertTrue(modernNight.surfaceContainerHigh.luminance() > modernNight.surface.luminance())
@@ -72,11 +70,9 @@ class ModernAppearanceTest {
         }
 
         store.saveAccent()
-        store.chooseSenderLogos(false)
         val restored = AppearanceStore(ui.activity)
         assertEquals(InterfaceStyle.MODERN, restored.interfaceStyle)
         assertEquals(store.customAccent, restored.customAccent)
-        assertFalse(restored.senderLogos)
         restored.chooseInterfaceStyle(InterfaceStyle.CLASSIC)
         assertEquals(store.customAccent, AppearanceStore(ui.activity).customAccent)
     }
@@ -131,7 +127,8 @@ class ModernAppearanceTest {
     fun setupControlsRemainReachableInLandscapeWithLargeText() {
         configureInstall(isNew = true)
         ui.onNodeWithText("Modern").performScrollTo().performClick().assertIsSelected()
-        ui.onNodeWithText("Business sender logos").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Business sender logos").assertDoesNotExist()
+        ui.onNodeWithText("Message text size").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Next").assertIsDisplayed().performClick()
         displayed("Permissions")
     }
@@ -274,13 +271,13 @@ class ModernAppearanceTest {
         for (header in headers) checkNotNull(senderLogo("AX-$header-S")) { header }
         ui.runOnIdle {
             ui.activity.setContent {
-                CompositionLocalProvider(LocalInterfaceStyle provides InterfaceStyle.MODERN, LocalSenderLogos provides true) {
+                CompositionLocalProvider(LocalInterfaceStyle provides InterfaceStyle.MODERN) {
                     Column(Modifier.background(Color.Magenta)) {
                         Row {
                             SenderAvatar("1234567890", contact = contact, onSelect = {})
                             SenderAvatar("1234567890", selected = true, contact = contact, onSelect = {})
                             SenderAvatar("Milo", onSelect = {})
-                            CompositionLocalProvider(LocalSenderLogos provides false) {
+                            CompositionLocalProvider(LocalInterfaceStyle provides InterfaceStyle.CLASSIC) {
                                 SenderAvatar("AX-JIONEW-S")
                             }
                         }
@@ -305,7 +302,7 @@ class ModernAppearanceTest {
         val jio = pixel("Select Jio", .25f)
         assertTrue(Color(jio).red > Color(jio).green)
         assertEquals(jio, pixel("Select Jio Payments Bank", .25f))
-        ui.onNodeWithText("J", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("J", useUnmergedTree = true).assertDoesNotExist()
     }
 
     private fun displayed(text: String) {

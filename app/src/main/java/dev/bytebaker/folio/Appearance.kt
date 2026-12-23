@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,7 +55,6 @@ internal enum class MessageTextSize(val label: String, val offset: Int) {
 
 internal val LocalMessageTextSize = staticCompositionLocalOf { MessageTextSize.STANDARD }
 internal val LocalInterfaceStyle = staticCompositionLocalOf { InterfaceStyle.CLASSIC }
-internal val LocalSenderLogos = staticCompositionLocalOf { false }
 
 private const val LAST_HUE = 359f
 internal fun spectrumColor(hue: Float): Color = Color.hsv(hue, 0.9f, 0.95f)
@@ -187,10 +185,6 @@ internal class AppearanceStore(context: Context) {
         private set
     var hideRecents by mutableStateOf(false)
         private set
-    private var senderLogoPreference by mutableStateOf<Boolean?>(null)
-    val senderLogos: Boolean
-        get() = senderLogoPreference ?: (interfaceStyle == InterfaceStyle.MODERN)
-
     init { reload() }
 
     fun reload() {
@@ -202,7 +196,6 @@ internal class AppearanceStore(context: Context) {
         textSize = MessageTextSize.entries.firstOrNull { it.name == prefs.getString("message_text_size", null) }
             ?: MessageTextSize.STANDARD
         hideRecents = prefs.getBoolean("hide_recents", false)
-        senderLogoPreference = if (prefs.contains("sender_logos")) prefs.getBoolean("sender_logos", false) else null
     }
 
     fun chooseMode(value: ThemeMode) {
@@ -212,10 +205,6 @@ internal class AppearanceStore(context: Context) {
     fun chooseInterfaceStyle(value: InterfaceStyle) {
         interfaceStyle = value
         prefs.edit { putString("interface_style", value.name) }
-    }
-    fun chooseSenderLogos(value: Boolean) {
-        senderLogoPreference = value
-        prefs.edit { putBoolean("sender_logos", value) }
     }
     fun pickerColor(): Color = customAccent?.let(::Color) ?: basePalette(false, accent).primary
 
@@ -331,7 +320,6 @@ internal fun FolioTheme(
     CompositionLocalProvider(
         LocalMessageTextSize provides appearance.textSize,
         LocalInterfaceStyle provides style,
-        LocalSenderLogos provides appearance.senderLogos,
     ) {
         MaterialTheme(colorScheme = palette, shapes = if (style == InterfaceStyle.MODERN) modernShapes else MaterialTheme.shapes,
             content = content)
@@ -374,14 +362,6 @@ internal fun AppearanceControls(store: AppearanceStore, showPreview: Boolean = t
         MessageTextSize.entries.forEach { size ->
             Choice(size.label, store.textSize == size, { store.chooseTextSize(size) })
         }
-    }
-    Row(
-        Modifier.fillMaxWidth().toggleable(store.senderLogos, role = Role.Switch, onValueChange = store::chooseSenderLogos)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Business sender logos", Modifier.weight(1f))
-        Switch(checked = store.senderLogos, onCheckedChange = null)
     }
 }
 

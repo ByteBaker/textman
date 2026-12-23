@@ -31,6 +31,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -275,7 +278,7 @@ private fun InboxScreen(model: InboxModel,
                     if (global) IconButton(onClick = ::closePage) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to inbox") }
                     val title = when {
                         backup -> "Backup"
-                        global -> filter.mailbox?.label ?: "All Messages"
+                        global -> filter.mailbox?.label ?: "All messages"
                         else -> "Messages"
                     }
                     if (setup) Spacer(Modifier.weight(1f))
@@ -286,51 +289,64 @@ private fun InboxScreen(model: InboxModel,
             }
             if (!searching) Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenu(
+                    expanded = menu, onDismissRequest = { menu = false },
+                    modifier = Modifier.widthIn(min = 224.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = colors.surfaceContainerHigh,
+                    shadowElevation = 5.dp,
+                ) {
                     if (selected.isNotEmpty()) {
                         val allSelected = completeRows && selected.size == model.rows.size
-                        DropdownMenuItem(text = { Text(if (allSelected) "Deselect all" else "Select all") }, enabled = completeRows, onClick = {
+                        InboxOption(if (allSelected) "Deselect all" else "Select all", Icons.Default.CheckCircle, completeRows) {
                             menu = false
                             selected = if (allSelected) emptySet() else model.rows.mapTo(mutableSetOf()) { it.matchId }
-                        })
+                        }
+                        MenuDivider()
                         if (filter.starred) {
-                            DropdownMenuItem(text = { Text("Remove star") }, onClick = {
+                            InboxOption("Remove star", Icons.Default.Star) {
                                 menu = false; model.unstarMessages(selected, selectionRevision); selected = emptySet()
-                            })
+                            }
                         } else {
                             for (read in listOf(true, false)) {
-                                DropdownMenuItem(text = { Text(if (read) "Mark as read" else "Mark as unread") }, enabled = completeRows,
-                                    onClick = { menu = false; model.setRowsRead(selected, read, selectionRevision); selected = emptySet() })
+                                InboxOption(if (read) "Mark as read" else "Mark as unread",
+                                    if (read) Icons.Default.Done else Icons.Default.MailOutline, completeRows) {
+                                    menu = false; model.setRowsRead(selected, read, selectionRevision); selected = emptySet()
+                                }
                             }
-                            DropdownMenuItem(text = { Text("Move to") }, onClick = { menu = false; moving = selected })
-                            if (filter.mailbox != Mailbox.ARCHIVE) DropdownMenuItem(text = { Text("Archive") },
-                                onClick = { menu = false; archiving = true })
-                            if (filter.mailbox != null) DropdownMenuItem(text = { Text("Move to Inbox") }, onClick = {
+                            MenuDivider()
+                            InboxOption("Move to", Icons.Default.List) { menu = false; moving = selected }
+                            if (filter.mailbox != Mailbox.ARCHIVE) InboxOption("Archive", ImageVector.vectorResource(R.drawable.archive)) {
+                                menu = false; archiving = true
+                            }
+                            if (filter.mailbox != null) InboxOption("Move to Inbox", Icons.Default.Home) {
                                 menu = false; model.setMailbox(selectedAddresses(), null, selectionRevision); selected = emptySet()
-                            })
+                            }
                         }
                         if (model.source == InboxSource.PHONE) {
-                            DropdownMenuItem(text = { Text("Block") }, enabled = completeRows, onClick = {
+                            MenuDivider()
+                            InboxOption("Block", ImageVector.vectorResource(R.drawable.block), completeRows, destructive = true) {
                                 menu = false
                                 model.setMailbox(selectedAddresses(), Mailbox.BLOCKED, selectionRevision)
                                 selected = emptySet()
-                            })
+                            }
                         }
                     } else {
                         if (!setup) {
-                            DropdownMenuItem(text = { Text("Unread only") }, trailingIcon = {
-                                Checkbox(checked = filter.unread, onCheckedChange = null)
-                            }, onClick = { menu = false; model.filter(filter.copy(unread = !filter.unread)) })
-                            DropdownMenuItem(text = { Text("Mark All As Read") }, onClick = { menu = false; markAll = true })
-                            if (!backup) DropdownMenuItem(text = { Text("Refresh Messages") },
-                                onClick = { menu = false; model.openPhone() })
-                            if (filter.mailbox != Mailbox.ARCHIVE) DropdownMenuItem(text = { Text("Archive") },
-                                onClick = { menu = false; openArchive() })
-                            DropdownMenuItem(text = { Text("All Messages") },
-                                onClick = { menu = false; model.filter(Filters(category = null)) })
+                            InboxOption("Unread only", Icons.Default.MailOutline, checked = filter.unread) {
+                                menu = false; model.filter(filter.copy(unread = !filter.unread))
+                            }
+                            InboxOption("Mark all as read", Icons.Default.Done) { menu = false; markAll = true }
+                            if (!backup) InboxOption("Refresh", Icons.Default.Refresh) { menu = false; model.openPhone() }
+                            MenuDivider()
+                            InboxOption("All messages", Icons.Default.List) { menu = false; model.filter(Filters(category = null)) }
+                            if (filter.mailbox != Mailbox.ARCHIVE) InboxOption("Archive", ImageVector.vectorResource(R.drawable.archive)) {
+                                menu = false; openArchive()
+                            }
+                            MenuDivider()
                         }
-                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
-                        if (backup) DropdownMenuItem(text = { Text("Close backup") }, onClick = { menu = false; model.closeBackup() })
+                        InboxOption("Settings", Icons.Default.Settings) { menu = false; onSettings() }
+                        if (backup) InboxOption("Close backup", Icons.Default.Close) { menu = false; model.closeBackup() }
                     }
                 }
             }
@@ -409,7 +425,7 @@ private fun InboxScreen(model: InboxModel,
             }
         }
     }
-    if (markAll) AlertDialog(onDismissRequest = { markAll = false }, title = { Text("Mark All As Read") },
+    if (markAll) AlertDialog(onDismissRequest = { markAll = false }, title = { Text("Mark all as read") },
         confirmButton = { TextButton(onClick = { markAll = false; model.markAllRead() }) { Text("Mark as read") } },
         dismissButton = { TextButton(onClick = { markAll = false }) { Text("Cancel") } })
     moving?.let { ids ->
@@ -726,4 +742,25 @@ internal fun MoveDialog(onDismiss: () -> Unit, onMove: (Category?) -> Unit) {
             }
         }
     }, confirmButton = {}, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun MenuDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+        color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun InboxOption(label: String, icon: ImageVector, enabled: Boolean = true, checked: Boolean? = null,
+    destructive: Boolean = false, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = if (destructive) colors.error else colors.onSurfaceVariant
+    DropdownMenuItem(
+        text = { Text(label, style = MaterialTheme.typography.bodyLarge) },
+        leadingIcon = { Icon(icon, null, Modifier.size(21.dp)) },
+        trailingIcon = if (checked == null) null else ({ Checkbox(checked, onCheckedChange = null) }),
+        colors = MenuDefaults.itemColors(textColor = if (destructive) colors.error else colors.onSurface,
+            leadingIconColor = tint),
+        enabled = enabled, onClick = onClick,
+    )
 }

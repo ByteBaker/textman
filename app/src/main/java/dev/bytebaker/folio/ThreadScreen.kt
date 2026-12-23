@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.ZoneId
 import dev.bytebaker.folio.transport.ThreadReplyEditor
-import dev.bytebaker.folio.transport.copyOtp
 import uniffi.organizer.Mailbox
 import uniffi.organizer.Conversation
 
@@ -250,7 +249,6 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
                                     actionId = null
                                     messageLink = it
                                 }
-                                sms.verificationCode?.let { code -> CopyCodeButton(code) }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (sms.starred) Icon(Icons.Filled.Star, "Starred message", Modifier.size(14.dp))
                                     Text(DateUtils.formatDateTime(context, sms.time, DateUtils.FORMAT_SHOW_TIME),
@@ -280,17 +278,6 @@ private fun MessageSelectionCheck() {
     Icon(Icons.Default.Check, contentDescription = null,
         modifier = Modifier.padding(horizontal = 8.dp).size(20.dp).testTag("Message selection check"),
         tint = MaterialTheme.colorScheme.primary)
-}
-
-@Composable
-private fun CopyCodeButton(code: String) {
-    val context = LocalContext.current
-    TextButton(onClick = { copyOtp(context, code) }) {
-        Column(horizontalAlignment = Alignment.Start) {
-            Text(code, style = MaterialTheme.typography.headlineSmall)
-            Text("Copy OTP")
-        }
-    }
 }
 
 internal fun copyText(context: Context, label: String, value: String, sensitive: Boolean) {

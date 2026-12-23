@@ -36,7 +36,7 @@ internal fun SenderAvatar(address: String, selected: Boolean = false, contact: C
 ) {
     val colors = MaterialTheme.colorScheme
     val name = senderTitle(address, contact)
-    val logo = if (!selected && contact?.photo == null && LocalSenderLogos.current) {
+    val logo = if (!selected && contact?.photo == null) {
         remember(address) { senderLogo(address) }
     } else null
     val background = when {
