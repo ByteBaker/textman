@@ -48,21 +48,25 @@
 <p align="center">
   <img src="docs/store/archive-lock.jpg" width="31%" alt="Set an Archive PIN or use the phone’s screen lock">
   <img src="docs/store/privacy.jpg" width="31%" alt="A notification from a selected contact shows the name and hides the text">
-  <img src="docs/store/recents.jpg" width="31%" alt="Hide in Recents with the inbox preview hidden">
+  <img src="docs/store/recents.jpg" width="31%" alt="Privacy settings with Hide in Recents enabled">
+</p>
+
+## User experience
+
+- **Dark mode** · Choose light or dark, or follow your phone’s theme.
+- **Live previews** · Try Classic or Modern and see how your accent color and text size look in a conversation.
+- **Backup and restore** · Save SMS daily or weekly. Keep all backups or just the latest.
+
+<p align="center">
+  <img src="docs/store/dark-mode.jpg" width="31%" alt="Dark mode conversation">
+  <img src="docs/store/theme.jpg" width="31%" alt="Theme settings with a live message preview, layout choices and an accent color slider">
+  <img src="docs/store/backup.jpg" width="31%" alt="Local backups, XML restore and settings transfer">
 </p>
 
 ## Setup
 
 - Make TextMan your default SMS app for incoming alerts, cleanup and restore. Contacts access is optional.
-- Choose Classic or Modern, set an accent color and pick a light or dark theme.
-- In **Settings → Backup & restore**, save SMS daily or weekly. Keep all backups or just the latest. Export messages and settings as separate XML files.
-
-Keep both XML files private. Uninstalling removes local backups.
-
-<p align="center">
-  <img src="docs/store/dark-mode.jpg" width="31%" alt="Dark mode conversation">
-  <img src="docs/store/backup.jpg" width="31%" alt="Local backups, XML restore and settings transfer">
-</p>
+- In **Settings → Backup & restore**, export messages and settings as separate XML files. Keep both files private. Uninstalling removes local backups.
 
 ---
 
