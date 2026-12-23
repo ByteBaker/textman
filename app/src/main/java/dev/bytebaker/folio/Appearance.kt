@@ -391,7 +391,6 @@ internal fun AppearancePreview() {
     val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
     val offset = LocalMessageTextSize.current.offset
     val bubble = colors.messageColors(colors.isDarkPalette, outgoing = true, selected = false)
-    val senderLogos = LocalSenderLogos.current
     Surface(
         Modifier.fillMaxWidth(),
         shape = if (modern) MaterialTheme.shapes.large else RoundedCornerShape(8.dp),
@@ -400,14 +399,10 @@ internal fun AppearancePreview() {
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    Modifier.size(36.dp).background(colors.primaryContainer, if (modern) RoundedCornerShape(11.dp) else CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (senderLogos) "✦" else "CC", color = colors.onPrimaryContainer)
-                }
+                val address = "AX-INPOST-S"
+                SenderAvatar(address)
                 Column {
-                    Text("Cedar Couriers", style = MaterialTheme.typography.titleSmall,
+                    Text(senderTitle(address, null), style = MaterialTheme.typography.titleSmall,
                         fontSize = (16 + offset).sp, color = colors.onSurface)
                     Text("Your parcel is out for delivery", fontSize = (13 + offset).sp,
                         color = colors.inboxPreviewColor(false))

@@ -51,8 +51,6 @@ internal class FirstRunSetup(context: Context) {
         if (saved == null) saveStep(step)
     }
 
-    fun begin() = saveStep(SetupStep.APPEARANCE)
-
     fun back() {
         step?.ordinal?.takeIf { it > 0 }?.let { saveStep(SetupStep.entries[it - 1]) }
     }

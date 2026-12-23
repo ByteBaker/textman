@@ -103,9 +103,19 @@ shopping and payments headers under one selectable name. SBI Card and SBI Genera
 have their own labels. The newer carrier register links `HDFCLI` to HDFC Life.
 Cleanup previews and Classic inbox rows keep the original sender IDs. [TRAI header list](https://www.trai.gov.in/node/7411) · [Jio's brand portfolio](https://myjiostatic.cdn.jio.com/cms/assets/iv3/Jio%20Platforms%20Limited%20-%20DRHP.pdf#page=183) · [Newer HDFC Life registration](https://www.vilpower.in/reports/vilpower/TRAI-HEADER-REPORT-13-Jun-2022.pdf#page=92) · [ICICI sender records](https://www.ofca.gov.hk/filemanager/ofca/en/content_1684/Registry_byID.pdf#page=6)
 
-Modern shows business names in conversation lists. Optional sender logos require an exact registered header for the logo owner. Names and cleanup groups also recognize older aliases. [TRAI compiled header register](https://trai.gov.in/node/7411)
+Modern shows a service name when a business has several services. Jio Payments
+Bank and JioMart have separate titles and still share the Jio cleanup group.
+The app looks up logos locally using the exact middle part of a carrier header.
+The network prefix and category suffix can vary. Case variants need their own
+entry because two spellings can belong to different companies. Bare numbers,
+body text, and contact names cannot trigger a logo.
 
-The bundled marks identify the sender in the inbox. The corresponding source files are marked public domain for copyright on Wikimedia Commons. The marks belong to their respective owners. [Jio artwork](https://commons.wikimedia.org/wiki/File:Reliance_Jio_Logo_(October_2015).svg) · [Paytm artwork](https://commons.wikimedia.org/wiki/File:Paytm_logo.png) · [SBI artwork](https://commons.wikimedia.org/wiki/File:SBI-logo.svg)
+The [catalog](../app/src/main/java/dev/bytebaker/folio/SenderNames.kt) uses the
+[TRAI list](https://trai.gov.in/node/7411), [Vi register](https://www.vilpower.in/reports/vilpower/TRAI-HEADER-REPORT-13-Jun-2022.pdf),
+and recurring business signatures for additional aliases. These are display
+hints. They do not verify who sent a message. Unrecognized senders use a
+photo, initials or a number sign. The [artwork credits](../app/src/main/assets/licenses/sender-logos.md)
+ship in the APK.
 
 ## How the supplied APK reads history
 

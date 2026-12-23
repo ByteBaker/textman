@@ -39,8 +39,13 @@ the bottom right. Horizontal swipes move between folders.
 
 Classic and Modern share inbox navigation, filters and conversation actions.
 Modern uses tonal surfaces, a distinct unread treatment and names for recognized
-business senders. Setup reuses Settings controls and previews appearance and
-privacy choices. Upgrades keep Classic until the user chooses Modern.
+business senders. Both layouts use a circular avatar for photos, optional
+business marks, initials and selection. Modern centers it against the full
+row, including a timestamp on its own line.
+
+Setup runs on first install and resumes if interrupted. Finishing or skipping
+it leaves the individual controls in Settings. Upgrades preserve the chosen
+layout and default to Classic if no choice was made.
 
 The folder pager follows horizontal drags and publishes the selected filter when it settles. Each page owns its scroll position. After the first viewport draws, the pager prepares the other three lazy lists over successive frames. This keeps a drag from repeatedly creating the next list. Inactive pages hide their content from accessibility.
 

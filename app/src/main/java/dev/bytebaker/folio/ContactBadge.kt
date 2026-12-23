@@ -254,13 +254,18 @@ private fun Context.matchPhoneContact(cursor: Cursor, number: String, internatio
 }
 
 @Composable
+internal fun senderTitle(address: String, contact: ContactBadge?): String {
+    contact?.name?.let { return it }
+    if (LocalInterfaceStyle.current == InterfaceStyle.CLASSIC) return address
+    return remember(address) { knownBusinessSenderName(address) ?: address }
+}
+
+@Composable
 internal fun ContactTitle(address: String, contact: ContactBadge?, modifier: Modifier = Modifier,
     fontWeight: FontWeight? = null, fontSize: TextUnit = TextUnit.Unspecified, lineHeight: TextUnit = TextUnit.Unspecified,
     color: Color = Color.Unspecified,
 ) {
-    val name = contact?.name ?: if (LocalInterfaceStyle.current == InterfaceStyle.MODERN) {
-        knownBusinessSenderName(address) ?: address
-    } else address
+    val name = senderTitle(address, contact)
     val label = contact?.numberLabel
     if (label == null) {
         Text(name, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,

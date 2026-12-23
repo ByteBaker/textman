@@ -1,6 +1,13 @@
 package dev.bytebaker.folio
 
 import android.Manifest
+import android.graphics.Bitmap
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import android.provider.ContactsContract
 import android.provider.Telephony.Sms
 import androidx.compose.ui.graphics.Color
@@ -122,17 +129,28 @@ class ModernAppearanceTest {
     }
 
     @Test
-    fun updatesKeepClassicAndAUserCanReopenOrSkipSetup() {
+    fun updatesKeepClassicAndSettingsNeverReopensSetup() {
         configureInstall(isNew = false)
         displayed("Allow SMS access")
         ui.onNodeWithText("Set up TextMan").assertDoesNotExist()
         assertEquals(InterfaceStyle.CLASSIC, AppearanceStore(ui.activity).interfaceStyle)
 
         settings()
-        ui.onNodeWithText("Set up TextMan").performScrollTo().performClick()
+        displayed("Theme")
+        ui.onNodeWithText("Set up TextMan").assertDoesNotExist()
+    }
+
+    @Test
+    fun skippingSetupSticksAfterReopeningTheApp() {
+        configureInstall(isNew = true)
         displayed("Appearance")
         ui.onNodeWithText("Skip setup").performClick()
         displayed("Allow SMS access")
+        ui.activityRule.scenario.recreate()
+        displayed("Allow SMS access")
+        settings()
+        displayed("Theme")
+        ui.onNodeWithText("Set up TextMan").assertDoesNotExist()
     }
 
     @Test
@@ -163,6 +181,7 @@ class ModernAppearanceTest {
 
             ui.onNodeWithText("Personal").assertIsSelected()
             displayed("Mira")
+            assertCentered("Mira")
             ui.captureFixtureScreen("modern-inbox-light")
             ui.onNodeWithText("Transactions").performClick()
             displayed("HDFC Bank")
@@ -170,7 +189,14 @@ class ModernAppearanceTest {
             displayed("State Bank of India")
             displayed("Jio")
             displayed("Paytm")
+            assertCentered("Jio")
             ui.captureFixtureScreen("modern-transaction-senders")
+            ui.onNodeWithContentDescription("Select Jio").performClick()
+            assertCentered("Jio", selected = true)
+            ui.onNodeWithContentDescription("Deselect Jio").performClick()
+            ui.onNodeWithText("Jio").performClick()
+            displayed("Your data pack renews tomorrow.")
+            displayed("Jio")
         }
     }
 
@@ -199,6 +225,7 @@ class ModernAppearanceTest {
 
             ui.onNodeWithText("Personal").assertIsSelected()
             displayed("Mira")
+            assertCentered("Mira")
             ui.captureFixtureScreen("modern-inbox-dark")
             ui.onNodeWithText("Mira").performClick()
             displayed("Meet at the park?")
@@ -208,6 +235,58 @@ class ModernAppearanceTest {
             ui.onNodeWithContentDescription("Back to inbox").performClick()
             ui.onNodeWithText("Starred").performScrollTo().assertIsDisplayed()
         }
+    }
+
+    private fun assertCentered(name: String, selected: Boolean = false) {
+        val label = if (selected) "Deselect $name" else "Select $name"
+        val avatar = ui.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+        val row = ui.onNodeWithText(name).fetchSemanticsNode().boundsInRoot
+        assertEquals(label, row.center.y, avatar.center.y, 2f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun badgesFitACircleAndSelectionReplacesThePhoto() {
+        val photo = Bitmap.createBitmap(100, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+        val contact = ContactBadge("Mira", photo)
+        val headers = listOf("JIONEW", "JIOMRT", "PAYTMC", "SBIBNK", "INPOST", "DLHVRY", "VFCARE", "AIRTEL",
+            "HDFCBK", "ICICIT", "AXISBK", "PHONPE", "SWIGGY", "AMZBMS", "RZRPAY", "IndiGo",
+            "AKASAA", "BSNLIN", "CLRTRP", "FLPKRT", "INDBNK", "PHRMSY", "IRCTCi", "JIOPBL",
+            "NEUTTN")
+        ui.runOnIdle {
+            ui.activity.setContent {
+                CompositionLocalProvider(LocalInterfaceStyle provides InterfaceStyle.MODERN, LocalSenderLogos provides true) {
+                    Column(Modifier.background(Color.Magenta)) {
+                        Row {
+                            SenderAvatar("1234567890", contact = contact, onSelect = {})
+                            SenderAvatar("1234567890", selected = true, contact = contact, onSelect = {})
+                            SenderAvatar("Milo", onSelect = {})
+                            CompositionLocalProvider(LocalSenderLogos provides false) {
+                                SenderAvatar("AX-JIONEW-S")
+                            }
+                        }
+                        for (line in headers.chunked(8)) Row {
+                            for (header in line) SenderAvatar("AX-$header-S", onSelect = {})
+                        }
+                    }
+                }
+            }
+        }
+        val screen = ui.captureFixtureScreen("sender-circles")
+        fun pixel(label: String, fraction: Float): Int {
+            val bounds = ui.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInWindow
+            return screen.getPixel((bounds.left + bounds.width * fraction).toInt(),
+                (bounds.top + bounds.height * fraction).toInt())
+        }
+        for (label in listOf("Select Mira", "Deselect Mira", "Select Milo", "Select Jio", "Select Paytm")) {
+            assertEquals(label, android.graphics.Color.MAGENTA, pixel(label, .12f))
+        }
+        assertEquals(android.graphics.Color.RED, pixel("Select Mira", .5f))
+        assertTrue(pixel("Deselect Mira", .5f) != android.graphics.Color.RED)
+        val jio = pixel("Select Jio", .25f)
+        assertTrue(Color(jio).red > Color(jio).green)
+        assertEquals(jio, pixel("Select Jio Payments Bank", .25f))
+        ui.onNodeWithText("J", useUnmergedTree = true).assertIsDisplayed()
     }
 
     private fun displayed(text: String) {

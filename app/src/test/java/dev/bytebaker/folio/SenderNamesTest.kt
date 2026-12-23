@@ -25,6 +25,9 @@ class SenderNamesTest {
             "AZ-DTDCSP" to "DTDC",
             "AZ-XBINFO" to "Xpressbees",
             "AZ-bpaytm" to "Paytm",
+            "AZ-EXCITE" to "Excitel",
+            "AZ-LEOBIZ-S" to "Excitel",
+            "AZ-TNCRMA" to "Croma",
             "AZ-INDIGO" to "IndiGo",
             "AZ-Indigo" to "Indigo",
         )) {
@@ -39,7 +42,37 @@ class SenderNamesTest {
         assertNull(senderLogo("CBSSBI"))
         assertNull(senderLogo("VM-cbssbi-T"))
         assertNull(senderLogo("AD-PAYTMB-S"))
-        assertNull(senderLogo("JK-JIOMRT-S"))
+        assertEquals(R.drawable.sender_jiomart, senderLogo("JK-JIOMRT-S"))
+        assertEquals("JioMart", knownBusinessSenderName("JK-JIOMRT-S"))
+        assertEquals("Jio Payments Bank", knownBusinessSenderName("AD-JIOPBS-S"))
+        assertEquals("Jio", businessSenderName("AD-JIOPBS-S"))
+        assertEquals("IndiGo", knownBusinessSenderName("AD-IndiGo-S"))
+        assertEquals(R.drawable.sender_indigo, senderLogo("AD-IndiGo-S"))
+        assertEquals("Jio", knownBusinessSenderName("VM-620016-P"))
+        assertNull(businessSenderName("VM-620016-P"))
+        assertNull(knownBusinessSenderName("620016"))
+        assertNull(senderLogo("620016"))
+        assertEquals("Jio", businessSenderName("JK-JIOMRT-S"))
+        assertEquals("Paytm Payments Bank", knownBusinessSenderName("AD-PAYTMB-S"))
+        assertEquals("Paytm", businessSenderName("AD-PAYTMB-S"))
+        for (unknown in listOf("AX-JIOXXX-S", "VM-ICICIP-T", "VM-HDFCLI-S", "VM-AIRBNK-T", "AX-Indigo-S",
+            "VM-SBICRD-S", "VM-JIOAPP-X", "Jio")) assertNull(unknown, senderLogo(unknown))
         assertNull(senderLogo("+15550100223"))
+    }
+
+    @Test fun serviceAliasesShareTheSameLogoAcrossNetworksAndCategories() {
+        for ((logo, aliases) in listOf(
+            R.drawable.sender_jio to listOf("AX-JIONEW-S", "jk-JIOFON-p", "VD-JIOPAY", "VM-JIOGTE", "AM-ISOCOP",
+                "AX-JIOPBL-T", "AX-JIOPBS-S", "VK-JioPay", "JD-JioNew", "AX-JIOVOC-P", "AD-JIOCPN", "VM-620016-P"),
+            R.drawable.sender_sbi to listOf("JD-SBIUPI-T", "AD-SBYONO", "AX-SBIBNK-S"),
+            R.drawable.sender_paytm to listOf("AD-ONECOM", "AX-PAYTMC-S"),
+            R.drawable.sender_hdfc to listOf("VM-HDFCBK-T", "AX-HDFCCC-S"),
+            R.drawable.sender_icici to listOf("AX-ICICIB-T", "AX-ICIOTP", "VM-ICICIT-T"),
+            R.drawable.sender_pharmeasy to listOf("AX-PHRMSY-S", "JD-PHEASY-P"),
+            R.drawable.sender_airtel to listOf("AX-AIRINF-S", "VM-AIRTEL-P"),
+            R.drawable.sender_delhivery to listOf("AM-DLHVRY", "VM-DELVRY-S"),
+        )) {
+            for (address in aliases) assertEquals(address, logo, senderLogo(address))
+        }
     }
 }

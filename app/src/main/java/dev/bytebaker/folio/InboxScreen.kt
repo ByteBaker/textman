@@ -31,7 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -43,7 +42,6 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
@@ -149,10 +147,7 @@ internal fun Folio(model: InboxModel, appearance: AppearanceStore, activity: Act
                         SmsCleanupReview(model, otpOnly = page == SettingsPage.OTP_REVIEW) { settings = SettingsPage.INBOX_CLEANUP }
                     page != null -> OrganizerSettings(
                         if (page == SettingsPage.OTP_REVIEW || page == SettingsPage.BUSINESS_REVIEW) SettingsPage.INBOX_CLEANUP else page,
-                        appearance, model, ::openFile, onSetup = {
-                            setup.begin()
-                            settings = null
-                        }, onPage = { next ->
+                        appearance, model, ::openFile, onPage = { next ->
                             settings = if (setup.step != null &&
                                 (next == SettingsPage.ROOT || page == SettingsPage.PREVIEW_SENDERS && next == SettingsPage.PRIVACY)
                             ) null else next
@@ -584,8 +579,11 @@ private fun Preview(row: InboxRow, stackTime: Boolean, selected: Boolean, onLong
     Column(Modifier.fillMaxWidth().then(frame).background(background)
         .combinedClickable(onClick = onClick, onLongClickLabel = "Select conversation", onLongClick = onLongClick)
         .padding(horizontal = if (modern) 8.dp else 16.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = if (modern) 72.dp else 79.dp)
-            .padding(top = if (modern) 13.dp else 16.dp, bottom = if (modern) 11.dp else 13.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = if (modern) 72.dp else 79.dp)
+                .padding(top = if (modern) 12.dp else 16.dp, bottom = if (modern) 12.dp else 13.dp),
+            verticalAlignment = if (modern) Alignment.CenterVertically else Alignment.Top,
+        ) {
             val contact = rememberContact(row.address)
             SenderAvatar(row.address, selected, contact, onSelect = onLongClick)
             Spacer(Modifier.width(8.dp))
@@ -641,36 +639,6 @@ private fun PreviewTime(row: InboxRow, selected: Boolean = false) {
         if (row.starred) Icon(Icons.Default.Star, "Starred message", Modifier.size(15.dp), tint = colors.primary)
         Text(DateUtils.formatDateTime(LocalContext.current, row.time, format),
             fontSize = 12.sp, color = colors.inboxPreviewColor(selected))
-    }
-}
-
-@Composable
-internal fun SenderAvatar(address: String, selected: Boolean = false, contact: ContactBadge? = null, onSelect: (() -> Unit)? = null) {
-    val colors = MaterialTheme.colorScheme
-    val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
-    val shape = if (modern) RoundedCornerShape(13.dp) else CircleShape
-    val sender = contact?.name ?: (if (modern) knownBusinessSenderName(address) else null) ?: address
-    val avatarText = remember(address, sender) {
-        if (contact?.name == null && MessagingActions.canReply(address)) "#"
-        else sender.split(' ', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase()
-    }
-    val action = if (onSelect == null) Modifier else {
-        val label = contact?.numberLabel?.let { " | $it" }.orEmpty()
-        Modifier.clip(shape).clickable(role = Role.Button, onClick = onSelect).semantics {
-            contentDescription = (if (selected) "Deselect " else "Select ") + sender + label
-        }
-    }
-    Box(Modifier.size(40.dp).background(if (selected) colors.primary else colors.primaryContainer, shape).then(action),
-        contentAlignment = Alignment.Center) {
-        Box(Modifier.clearAndSetSemantics { }) {
-            if (selected) Icon(Icons.Default.Check, null, tint = colors.onPrimary)
-            else if (contact?.photo != null) androidx.compose.foundation.Image(contact.photo.asImageBitmap(), null,
-                Modifier.fillMaxSize().clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            else if (LocalSenderLogos.current) SenderLogo(address) {
-                Text(avatarText, color = colors.onPrimaryContainer, fontSize = 16.sp)
-            }
-            else Text(avatarText, color = colors.onPrimaryContainer, fontSize = 16.sp)
-        }
     }
 }
 

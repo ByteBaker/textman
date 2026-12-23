@@ -41,4 +41,4 @@ Free, ad-free SMS for Android. Keep personal conversations separate, see the use
 
 ## Development
 
-[Build, sign and test](docs/build.md) · [Design and storage](docs/design.md) · [Sender and classification research](docs/parity.md#inbox-cleanup-and-classification) · [GPL-3.0-or-later](LICENSE)
+[Build, sign and test](docs/build.md) · [Design and storage](docs/design.md) · [Sender and classification research](docs/parity.md#inbox-cleanup-and-classification) · [Sender artwork credits](app/src/main/assets/licenses/sender-logos.md) · [GPL-3.0-or-later](LICENSE)

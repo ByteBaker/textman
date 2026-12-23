@@ -33,7 +33,7 @@ internal enum class SettingsPage(val title: String) {
 
 @Composable
 internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model: InboxModel, openFile: () -> Unit,
-    onSetup: () -> Unit, onPage: (SettingsPage?) -> Unit) {
+    onPage: (SettingsPage?) -> Unit) {
     fun back() = onPage(when (page) {
         SettingsPage.ROOT -> null
         SettingsPage.PREVIEW_SENDERS -> SettingsPage.PRIVACY
@@ -55,7 +55,6 @@ internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model
                         SettingsPage.BLOCKLIST, SettingsPage.INBOX_CLEANUP, SettingsPage.SENDING, SettingsPage.THEME)) {
                         SettingsLink(section.title) { onPage(section) }
                     }
-                    SettingsLink("Set up TextMan", action = onSetup)
                 }
                 SettingsPage.INBOX_CLEANUP -> InboxCleanupControls(model, onPage)
                 SettingsPage.PERMISSIONS -> PermissionsSettings(model)
