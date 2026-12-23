@@ -17,38 +17,52 @@
 </p>
 
 <p align="center">
-  <img src="docs/store/inbox.jpg" width="23%" alt="Personal inbox">
-  <img src="docs/store/otp-cleanup.jpg" width="23%" alt="Review OTPs or set them to expire automatically">
-  <img src="docs/store/otp-copy.jpg" width="23%" alt="One-tap OTP copy and expanded notification">
-  <img src="docs/store/summaries.jpg" width="23%" alt="Payment, train and delivery summaries">
+  <img src="docs/store/inbox.jpg" width="31%" alt="Personal inbox">
+  <img src="docs/store/sender-names.jpg" width="31%" alt="Business threads with familiar names and logos">
+  <img src="docs/store/otp-copy.jpg" width="31%" alt="One-tap OTP copy and summaries for a payment, a train ticket refund and a delivery">
 </p>
-
-## Inbox
 
 - **Categories** · Personal, Transactions, Promotions and Starred. Promotions stay silent.
 - **Business threads** group related sender IDs under familiar names and logos.
-- **Smart alerts** highlight OTPs, payments, bills, train tickets, deliveries and missed calls.
+- **Notifications** let you copy OTPs in one tap. See summaries for payments, bills, train tickets, deliveries and missed calls.
 - **Search** handles typos and similar words. Numbers and codes stay exact.
 
-## Cleanup and privacy
+## A clutter-free inbox
 
-- **OTP expiry** · Clear old codes automatically after an hour, a day or up to 90 days.
-- **Inbox Cleanup** · Review codes or filter by business. Starred and archived texts stay safe.
-- **Privacy** · Hide previews for selected people or everyone. Lock Archive with a PIN or your phone’s screen lock.
-- **XML backups** · Save SMS daily or weekly. Export settings separately.
+- **Business cleanup** · Pick several businesses and review their texts together. Messages from mobile numbers stay out of this list.
+- **OTP expiry** · Clear codes yourself or let OTP-only texts expire after an hour, a day or up to 90 days.
+- **Starred and archived messages** stay out of both cleanups.
 
 <p align="center">
-  <img src="docs/store/sender-names.jpg" width="23%" alt="Business names and logos">
-  <img src="docs/store/privacy.jpg" width="23%" alt="Private notifications, Recents and Archive lock">
-  <img src="docs/store/dark-mode.jpg" width="23%" alt="Dark mode conversation">
-  <img src="docs/store/backup.jpg" width="23%" alt="Local backups, XML restore and settings transfer">
+  <img src="docs/store/business-filter.jpg" width="31%" alt="Filter business texts by Amazon, Flipkart and Myntra">
+  <img src="docs/store/business-review.jpg" width="31%" alt="Review matching texts with their original sender IDs before cleanup">
+  <img src="docs/store/otp-cleanup.jpg" width="31%" alt="Review OTPs or set them to expire automatically">
+</p>
+
+## Privacy
+
+- **Archive lock** · Protect conversations with a separate PIN or your phone’s screen lock.
+- **Notification previews** · Hide the text for selected contacts or everyone. You still see who messaged you.
+- **Recents** · Hide your inbox when switching apps.
+
+<p align="center">
+  <img src="docs/store/archive-lock.jpg" width="31%" alt="Set an Archive PIN or use the phone’s screen lock">
+  <img src="docs/store/privacy.jpg" width="31%" alt="A notification from a selected contact shows the name and hides the text">
+  <img src="docs/store/recents.jpg" width="31%" alt="Hide in Recents with the inbox preview hidden">
 </p>
 
 ## Setup
 
-Make TextMan your default SMS app for incoming alerts, cleanup and restore. Contacts access is optional.
+- Make TextMan your default SMS app for incoming alerts, cleanup and restore. Contacts access is optional.
+- Choose Classic or Modern, set an accent color and pick a light or dark theme.
+- In **Settings → Backup & restore**, save SMS daily or weekly. Keep all backups or just the latest. Export messages and settings as separate XML files.
 
-Moving phones? Use **Settings → Backup & restore** to share your SMS and export settings. Keep both XML files private. Uninstalling removes local backups.
+Keep both XML files private. Uninstalling removes local backups.
+
+<p align="center">
+  <img src="docs/store/dark-mode.jpg" width="31%" alt="Dark mode conversation">
+  <img src="docs/store/backup.jpg" width="31%" alt="Local backups, XML restore and settings transfer">
+</p>
 
 ---
 
