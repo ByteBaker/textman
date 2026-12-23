@@ -99,6 +99,12 @@ while another app is the default messenger. [Android SMS access rules](https://d
 
 TextMan streams received and sent SMS into a versioned private file. It verifies the size, record types, UTF-8 and SHA-256 checksum before replacing the last good copy with an atomic move. The checksum detects corruption. The file is unencrypted. Each share grants temporary read access to a distinct copy under a dedicated cache path. The next visit removes shared and staged files older than a day. [Android FileProvider](https://developer.android.com/reference/androidx/core/content/FileProvider) · [Android Sharesheet](https://developer.android.com/training/sharing/send)
 
+Automatic backup starts off. Daily and Weekly use a persisted Android job.
+Android chooses the run time. **Keep latest backup only** starts on and
+applies to both scheduled and manual backups. Turning it off keeps earlier
+copies in private storage until a future successful backup runs with it on.
+Uninstalling TextMan removes local copies. Shared files stay where you saved them.
+
 **Restore from file** accepts TextMan backups and SMS Backup & Restore XML.
 TextMan converts validated XML to a temporary local backup, keeping incoming
 and sent SMS, their dates and read and locked flags. **Open SMS backup (XML)**

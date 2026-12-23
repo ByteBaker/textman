@@ -51,6 +51,8 @@ internal class PhoneSmsStore(context: Context) {
     suspend fun deleteSelected(messages: List<PhoneSms>, stillCurrent: () -> Boolean): Int =
         withContext(Dispatchers.IO) {
             var deleted = 0
+            // A bulk cleanup should not fetch Android's notification list for every SMS.
+            val activeIds = PrivateMessageNotifications.activeMessageIds(app)
             for (sms in messages) {
                 currentCoroutineContext().ensureActive()
                 if (!stillCurrent() || app.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED ||
@@ -64,7 +66,7 @@ internal class PhoneSmsStore(context: Context) {
                 }
                 if (count == 1) {
                     deleted++
-                    if (!sms.outgoing) runCatching {
+                    if (!sms.outgoing && sms.id in activeIds) runCatching {
                         PrivateMessageNotifications.dismiss(app, SmsArrival(sms.id, sms.time, sms.address, sms.body))
                     }
                 }

@@ -12,8 +12,10 @@ import android.util.Base64
 import androidx.core.content.FileProvider
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.InputStream
+import java.io.UTFDataFormatException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
@@ -23,6 +25,8 @@ import java.util.BitSet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -31,6 +35,7 @@ import uniffi.organizer.readSmsBackupXml
 class BackupFileProvider : FileProvider()
 
 internal data class BackupInfo(val created: Long, val count: Int, val checksum: String)
+internal data class BackupCatalog(val latest: BackupInfo?, val older: List<BackupInfo>)
 internal data class RestoreResult(val added: Int, val existing: Int, val pending: Int)
 
 private const val FORMAT = "Folio SMS 1"
@@ -39,6 +44,8 @@ private const val MAX_XML_BYTES = 8L * 1024 * 1024
 private const val MAX_MESSAGES = 250_000
 private const val MAX_FIELD = 1024 * 1024
 private val operations = Mutex()
+internal val backupRevision = MutableStateFlow(0L)
+private val historyName = Regex("""([0-9]+)-([0-9]+)-([A-Za-z0-9_-]{43}=)\.folio""")
 
 private fun ByteArray.encoded() = Base64.encodeToString(this, Base64.NO_WRAP)
 
@@ -135,8 +142,12 @@ private suspend fun writeSnapshot(file: File, records: suspend ((TextMessage) ->
 internal class SmsBackup(context: Context) {
     private val app = context.applicationContext
     private val local = File(app.noBackupFilesDir, "messages.folio")
+    private val history = File(app.noBackupFilesDir, "backup-history")
     private val shares = File(app.cacheDir, "shared-backups")
     private val staging = File(app.cacheDir, "restore")
+    private val prefs = app.getSharedPreferences("backups", Context.MODE_PRIVATE)
+
+    val keepLatestOnly get() = prefs.getBoolean("latest_only", true)
 
     private suspend fun <T> serialized(action: suspend () -> T) =
         withContext(Dispatchers.IO) { operations.withLock { action() } }
@@ -161,22 +172,84 @@ internal class SmsBackup(context: Context) {
         check(canRead())
     }
 
-    suspend fun latest(): BackupInfo? = serialized {
+    suspend fun setKeepLatestOnly(enabled: Boolean): Boolean = serialized {
+        prefs.edit().putBoolean("latest_only", enabled).commit()
+    }
+
+    suspend fun catalog(): BackupCatalog = serialized {
         // Each share gets a fresh immutable URI so an earlier recipient cannot read a later backup.
         val cutoff = System.currentTimeMillis() - 86_400_000L
         for (dir in listOf(shares, staging)) {
             dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
         }
-        if (local.exists()) inspect(local) else null
+        for (dir in listOf(local.parentFile, history)) {
+            dir?.listFiles()?.filter {
+                it.name.startsWith("folio-") && it.extension == "tmp" && it.lastModified() < cutoff
+            }?.forEach { it.delete() }
+        }
+        val latest = readLocal()
+        val older = history.listFiles().orEmpty().mapNotNull { file ->
+            val parts = historyName.matchEntire(file.name)?.groupValues ?: return@mapNotNull null
+            val created = parts[1].toLongOrNull() ?: return@mapNotNull null
+            val count = parts[2].toIntOrNull() ?: return@mapNotNull null
+            BackupInfo(created, count, parts[3].replace('_', '/').replace('-', '+'))
+        }.filter { it != latest }.sortedByDescending { it.created }
+        BackupCatalog(latest, older)
     }
 
-    suspend fun create(): BackupInfo = serialized {
+    suspend fun latest(): BackupInfo? = catalog().latest
+
+    suspend fun create(): BackupInfo = serialized { checkNotNull(save { true }) }
+
+    suspend fun createScheduled(): BackupInfo? = serialized {
+        val schedule = BackupSchedule(app)
+        val cadence = schedule.cadence
+        if (cadence == BackupCadence.OFF || !canRead()) return@serialized null
+        save { schedule.cadence == cadence }
+    }
+
+    private suspend fun readLocal(): BackupInfo? = try {
+        if (local.exists()) inspect(local) else null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: EOFException) {
+        null
+    } catch (_: UTFDataFormatException) {
+        null
+    }
+
+    private fun historyFile(info: BackupInfo): File {
+        val sum = info.checksum.replace('/', '_').replace('+', '-')
+        return File(history, "${info.created}-${info.count}-$sum.folio")
+    }
+
+    private suspend fun save(stillEnabled: () -> Boolean): BackupInfo? {
         val temp = File.createTempFile("folio-", ".tmp", local.parentFile)
         try {
             val info = writeSnapshot(temp, ::phoneMessages)
             check(canRead())
+            if (!stillEnabled()) return null
+            val latestOnly = keepLatestOnly
+            if (!latestOnly) readLocal()?.let { previous ->
+                history.mkdirs()
+                val older = File.createTempFile("folio-", ".tmp", history)
+                try {
+                    local.inputStream().use { copyBounded(it, older, sync = true) }
+                    check(inspect(older) == previous)
+                    Files.move(older.toPath(), historyFile(previous).toPath(),
+                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    older.delete()
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            if (!stillEnabled()) return null
             Files.move(temp.toPath(), local.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            info
+            if (latestOnly) history.listFiles().orEmpty().forEach { file ->
+                if (historyName.matches(file.name)) file.delete()
+            }
+            backupRevision.update { it + 1L }
+            return info
         } finally {
             temp.delete()
         }
@@ -202,16 +275,23 @@ internal class SmsBackup(context: Context) {
         }
     }
 
-    suspend fun preview(uri: Uri? = null): RestorePreview = serialized {
+    suspend fun preview(uri: Uri? = null, older: BackupInfo? = null): RestorePreview = serialized {
+        require(uri == null || older == null)
         require(uri == null || uri.scheme == "content")
         staging.mkdirs()
         val copy = File.createTempFile("snapshot-", ".folio", staging)
         try {
-            val source = if (uri == null) local.inputStream() else checkNotNull(app.contentResolver.openInputStream(uri))
+            val source = when {
+                older != null -> historyFile(older).inputStream()
+                uri == null -> local.inputStream()
+                else -> checkNotNull(app.contentResolver.openInputStream(uri))
+            }
             source.use { copyBounded(it, copy) }
             // The native snapshot starts with the two-byte length of its format name.
             if (uri == null || copy.inputStream().use { it.read() } == 0) {
-                RestorePreview(inspect(copy), copy)
+                val info = inspect(copy)
+                check(older == null || info == older)
+                RestorePreview(info, copy)
             } else {
                 require(copy.length() in 1..MAX_XML_BYTES)
                 val messages = requireNotNull(readSmsBackupXml(copy.readBytes()))
@@ -231,7 +311,7 @@ internal class SmsBackup(context: Context) {
         }
     }
 
-    private suspend fun copyBounded(input: InputStream, target: File) {
+    private suspend fun copyBounded(input: InputStream, target: File, sync: Boolean = false) {
         target.outputStream().use { output ->
             val buffer = ByteArray(32 * 1024)
             var total = 0L
@@ -243,6 +323,7 @@ internal class SmsBackup(context: Context) {
                 require(size > 0 && total <= MAX_BYTES)
                 output.write(buffer, 0, size)
             }
+            if (sync) output.fd.sync()
         }
     }
 

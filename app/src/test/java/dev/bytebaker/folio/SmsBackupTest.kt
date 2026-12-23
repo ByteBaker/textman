@@ -2,6 +2,7 @@ package dev.bytebaker.folio
 
 import android.Manifest
 import android.app.Activity
+import android.app.job.JobScheduler
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.Context
@@ -15,6 +16,7 @@ import androidx.lifecycle.ViewModelProvider
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -223,7 +225,10 @@ class SmsBackupTest {
 
             fun selectFile(contents: String) {
                 resolver.registerInputStream(uri, ByteArrayInputStream(contents.toByteArray()))
-                ui.onNodeWithText("Restore from file").performClick()
+                // Restoring triggers a provider refresh. The result text can precede the next enabled picker.
+                val pickerButton = hasText("Restore from file") and isEnabled()
+                ui.waitUntil(10_000) { ui.onAllNodes(pickerButton).fetchSemanticsNodes().isNotEmpty() }
+                ui.onNode(pickerButton).performClick()
                 ui.runOnIdle {
                     val activity = shadowOf(ui.activity)
                     val picker = activity.nextStartedActivityForResult.intent
@@ -255,6 +260,102 @@ class SmsBackupTest {
             ui.onNodeWithText("Restore").performClick()
             visible("0 restored · 3 already present · 0 remaining")
             assertEquals(3, PhoneSmsStore(app).read().size)
+        }
+    }
+
+    @Test fun automaticCadenceAndRetentionPreserveTheLastGoodBackupOnFailure() = runBlocking {
+        val app = ui.activity.application
+        val jobs = app.getSystemService(JobScheduler::class.java)
+        val store = SmsBackup(app)
+        val schedule = BackupSchedule(app)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        fun backupJobs() = jobs.allPendingJobs.filter { it.service.className == SmsBackupJob::class.java.name }
+
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Home", "First", 100, Sms.MESSAGE_TYPE_INBOX, 1)
+            assertTrue(store.keepLatestOnly)
+            assertEquals(BackupCadence.OFF, schedule.cadence)
+            assertNull(store.createScheduled())
+            assertTrue(backupJobs().isEmpty())
+
+            assertTrue(schedule.setCadence(BackupCadence.DAILY))
+            val daily = backupJobs().single()
+            assertTrue(daily.isPeriodic && daily.isPersisted)
+            assertEquals(TimeUnit.DAYS.toMillis(1), daily.intervalMillis)
+            val first = requireNotNull(store.createScheduled())
+            assertEquals(1, first.count)
+
+            assertTrue(store.setKeepLatestOnly(false))
+            assertTrue(schedule.setCadence(BackupCadence.WEEKLY))
+            BackupSchedule(app).ensureScheduled()
+            assertEquals(BackupCadence.WEEKLY, BackupSchedule(app).cadence)
+            assertEquals(TimeUnit.DAYS.toMillis(7), backupJobs().single().intervalMillis)
+            provider.add(2, "Home", "Second", 200, Sms.MESSAGE_TYPE_INBOX, 1)
+            val second = store.create()
+            assertEquals(BackupCatalog(second, listOf(first)), store.catalog())
+
+            assertTrue(store.setKeepLatestOnly(true))
+            assertEquals(BackupCatalog(second, listOf(first)), store.catalog())
+            provider.delete(Sms.CONTENT_URI, "_id > 0", null)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.createScheduled() } }
+            assertEquals(BackupCatalog(second, listOf(first)), store.catalog())
+            store.preview(older = first).use { preview -> assertEquals(first, preview.info) }
+
+            provider.add(3, "Home", "Third", 300, Sms.MESSAGE_TYPE_SENT, 1)
+            val third = requireNotNull(store.createScheduled())
+            assertEquals(BackupCatalog(third, emptyList()), store.catalog())
+            assertTrue(File(app.noBackupFilesDir, "backup-history").listFiles().orEmpty().none { it.extension == "folio" })
+
+            assertTrue(schedule.setCadence(BackupCadence.OFF))
+            assertTrue(backupJobs().isEmpty())
+            assertNull(store.createScheduled())
+            assertEquals(third, store.latest())
+        }
+    }
+
+    @Test fun settingsSavesAndRestoresAnOlderBackupWithAutomaticBackupEnabled() {
+        val app = ui.activity.application
+        val roles = shadowOf(app.getSystemService(RoleManager::class.java))
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Home", "Keep this message", 100, Sms.MESSAGE_TYPE_INBOX, 1)
+            visible("Allow SMS access")
+            shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+            roles.addHeldRole(RoleManager.ROLE_SMS)
+            ui.onNodeWithText("Allow SMS access").performClick()
+            visible("Home")
+            ui.onNodeWithContentDescription("More options").performClick()
+            ui.onNodeWithText("Settings").performClick()
+            ui.onNodeWithText("Backup & restore").performClick()
+
+            ui.onNodeWithText("Automatic backup").performScrollTo().performClick()
+            ui.onNodeWithText("Daily").performClick()
+            visible("Daily")
+            assertEquals(BackupCadence.DAILY, BackupSchedule(app).cadence)
+            ui.onNodeWithText("Keep latest backup only").performScrollTo().assertIsOn().performClick()
+            ui.waitUntil(5_000) { !SmsBackup(app).keepLatestOnly }
+
+            fun save() {
+                val button = hasText("Back up now") and isEnabled()
+                ui.waitUntil(5_000) { ui.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+                ui.onNode(button).performScrollTo().performClick()
+                visible("Backup saved")
+            }
+            save()
+            visible("· 1 message")
+            provider.add(2, "Home", "New message", 200, Sms.MESSAGE_TYPE_INBOX, 1)
+            save()
+            visible("· 2 messages")
+
+            provider.delete(Sms.CONTENT_URI, "_id = 1", null)
+            ui.onNodeWithText("Backup history").performScrollTo().performClick()
+            ui.onNodeWithText("· 1 message", substring = true).performClick()
+            visible("Restore to this phone?")
+            assertEquals(listOf("New message"), PhoneSmsStore(app).read().map { it.body })
+            ui.onNodeWithText("Restore").performClick()
+            visible("1 restored · 0 already present · 0 remaining")
+            assertEquals(setOf("Keep this message", "New message"), PhoneSmsStore(app).read().map { it.body }.toSet())
         }
     }
 }

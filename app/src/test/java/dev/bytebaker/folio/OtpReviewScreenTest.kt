@@ -8,6 +8,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import dev.bytebaker.folio.transport.OtpArrival
+import dev.bytebaker.folio.transport.PrivateMessageNotifications
+import dev.bytebaker.folio.transport.SmsArrival
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -125,6 +128,9 @@ class OtpReviewScreenTest {
             ui.onNodeWithText("Delete (0)").assertIsNotEnabled()
             assertEquals(6, PhoneSmsStore(app).read().size)
             ui.captureFixtureScreen("otp-cleanup")
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            PrivateMessageNotifications.post(app, OtpArrival(SmsArrival(11, older, "Office", "OTP: 001234"), "001234"))
+            assertTrue(11L in PrivateMessageNotifications.activeMessageIds(app))
             ui.onNodeWithText("Select all").performClick()
             shown("2 selected")
             ui.runOnIdle {
@@ -145,6 +151,7 @@ class OtpReviewScreenTest {
             ui.onNodeWithText("Delete (1)").performClick()
             ui.onNodeWithText("Delete").performClick()
             shown("1 deleted")
+            assertTrue(11L !in PrivateMessageNotifications.activeMessageIds(app))
             assertEquals(listOf(10L, 12L, 13L, 14L, 15L, 16L), PhoneSmsStore(app).read().map { it.id })
             shown("2 OTPs")
             ui.onNodeWithText("OTP: 001234").assertDoesNotExist()

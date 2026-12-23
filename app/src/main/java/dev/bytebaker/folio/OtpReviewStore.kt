@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.BaseColumns
 import android.provider.Telephony.Sms
+import dev.bytebaker.folio.transport.PrivateMessageNotifications
+import dev.bytebaker.folio.transport.SmsArrival
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,6 +48,7 @@ internal class OtpReviewStore(private val context: Context) {
         isProtected: (CleanupCandidate) -> Boolean?,
     ): OtpDeleteResult {
         val deleted = mutableSetOf<Long>()
+        val activeIds = withContext(Dispatchers.IO) { PrivateMessageNotifications.activeMessageIds(context) }
         var skipped = 0
         var failed = 0
         for (entry in confirmed) {
@@ -59,7 +62,11 @@ internal class OtpReviewStore(private val context: Context) {
                 }
                 val count = withContext(Dispatchers.IO) {
                     if (!stillCurrent() || !canDelete()) return@withContext null
-                    resolver.deleteUnlockedSms(sms.id, sms.address, sms.body, sms.time, outgoing = false)
+                    val count = resolver.deleteUnlockedSms(sms.id, sms.address, sms.body, sms.time, outgoing = false)
+                    if (count == 1 && sms.id in activeIds) runCatching {
+                        PrivateMessageNotifications.dismiss(context, SmsArrival(sms.id, sms.time, sms.address, sms.body))
+                    }
+                    count
                 } ?: break
                 when (count) {
                     1 -> deleted.add(sms.id)

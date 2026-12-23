@@ -981,8 +981,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
             if (result == null) back() else {
                 saveChanges()
                 if (source == InboxSource.PHONE) viewModelScope.launch(Dispatchers.IO) {
-                    val activeIds = PrivateMessageNotifications.activeMessages(app)
-                        .mapNotNullTo(HashSet()) { it.pathSegments.firstOrNull()?.toLongOrNull() }
+                    val activeIds = PrivateMessageNotifications.activeMessageIds(app)
                     for (sms in result.messages) {
                         if (sms.outgoing || sms.id !in activeIds) continue
                         PrivateMessageNotifications.dismiss(app, SmsArrival(sms.id, sms.time, sms.address, sms.body))

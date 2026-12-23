@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.net.toUri
 import dev.bytebaker.folio.deleteUnlockedSms
 import dev.bytebaker.folio.holdsSmsRole
 
@@ -40,7 +41,7 @@ internal object PendingNoticeDeletes {
 
     private fun pending(context: Context) = context.queue().getStringSet(ENTRIES, emptySet()).orEmpty().mapNotNull {
         val deadline = it.substringBefore(' ').toLongOrNull() ?: return@mapNotNull null
-        Pending(Uri.parse(it.substringAfter(' ')), deadline)
+        Pending(it.substringAfter(' ').toUri(), deadline)
     }
 
     private fun save(context: Context, values: List<Pending>) = context.queue().edit()

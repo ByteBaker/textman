@@ -5,6 +5,9 @@ import android.app.job.JobScheduler
 import android.app.role.RoleManager
 import android.provider.Telephony.Sms
 import android.telephony.TelephonyManager
+import dev.bytebaker.folio.transport.OtpArrival
+import dev.bytebaker.folio.transport.PrivateMessageNotifications
+import dev.bytebaker.folio.transport.SmsArrival
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -23,7 +26,7 @@ import uniffi.organizer.openPhoneInbox
 class OtpCleanupJobTest {
     @Test fun hourlyExpiryCanKeepOlderOtpsAndStarredMessages() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
-        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS, Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
         app.getSharedPreferences("otp_cleanup", 0).edit().putLong("days", 7).commit()
         val schedule = OtpCleanupSchedule(app)
@@ -48,8 +51,12 @@ class OtpCleanupJobTest {
                 assertEquals(setOf(1L, 2L, 4L), inbox.businessCleanupCandidates().map { it.id }.toSet())
                 app.getSharedPreferences("phone", 0).edit().putString("changes", inbox.phoneChanges()).commit()
             }
+            PrivateMessageNotifications.clear(app)
+            PrivateMessageNotifications.post(app, OtpArrival(SmsArrival(2, enabledAt, "EXSHOP", "OTP: 048298"), "048298"))
             assertEquals(0, schedule.clean(enabledAt + hour - 1))
+            assertEquals(setOf(2L), PrivateMessageNotifications.activeMessageIds(app))
             assertEquals(1, schedule.clean(enabledAt + hour))
+            assertTrue(PrivateMessageNotifications.activeMessageIds(app).isEmpty())
             assertEquals(setOf(1L, 3L, 4L), phone.read().map { it.id }.toSet())
         }
     }

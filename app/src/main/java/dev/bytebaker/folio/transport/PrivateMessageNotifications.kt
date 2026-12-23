@@ -271,6 +271,10 @@ internal object PrivateMessageNotifications {
         return messageSlots(manager).values.mapNotNull { it?.let(Uri::parse) }.distinct()
     }
 
+    fun activeMessageIds(context: Context): Set<Long> = runCatching {
+        activeMessages(context).mapNotNullTo(HashSet()) { it.pathSegments.firstOrNull()?.toLongOrNull() }
+    }.getOrDefault(emptySet())
+
     private fun messageSlots(manager: NotificationManager): Map<Slot, String?> = buildMap {
         for (shown in manager.activeNotifications) {
             if (shown.id !in listOf(ID, OTP_ID) || (shown.tag != null && !shown.tag.startsWith(TAG_PREFIX))) continue

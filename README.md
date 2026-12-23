@@ -18,7 +18,7 @@ Free, ad-free SMS for Android. Keep personal conversations separate, see the use
 | **Private by design** | Pick whose notification previews to show. Hide TextMan in Recents and protect Archive with a PIN or your phone’s screen lock. All organization runs on your device. |
 | **Search** | Find messages even with a typo or words in a different order. Codes and phone numbers stay exact. |
 | **Make it yours** | Choose Classic or Modern, light or dark, and your accent and text size. Setup previews the choices as you make them. |
-| **Back up or move in** | Keep a dated backup on the phone, share it as a file, or restore SMS from a TextMan backup or standard SMS Backup & Restore XML. |
+| **Back up or move in** | Back up daily or weekly on this phone. Keep only the latest copy or save earlier versions. Share a file or restore from TextMan and SMS Backup & Restore XML. |
 
 <details>
 <summary>More screenshots</summary>
@@ -28,7 +28,7 @@ Free, ad-free SMS for Android. Keep personal conversations separate, see the use
   <img src="docs/store/otp-cleanup.jpg" width="216" alt="Old verification texts ready for review in Inbox Cleanup">
   <img src="docs/store/dark-mode.jpg" width="216" alt="Conversation in the Modern dark theme">
   <img src="docs/store/setup.jpg" width="216" alt="First-run setup previewing the Modern appearance">
-  <img src="docs/store/backup.jpg" width="216" alt="Backup and restore settings with the date and message count of the last backup">
+  <img src="docs/store/backup.jpg" width="216" alt="Backup schedule, last backup and retention options">
 </p>
 
 </details>

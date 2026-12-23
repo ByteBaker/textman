@@ -48,6 +48,7 @@
         <service android:name=".transport.IncomingSmsRetryService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".transport.FinishNoticeDeletesJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".OtpCleanupJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".SmsBackupJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".transport.IncomingSmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
                 <action android:name="android.provider.Telephony.SMS_DELIVER" />

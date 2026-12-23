@@ -266,6 +266,13 @@ adb install -r app/build/outputs/apk/transport/app-transport.apk
    untagged business notice and a delivery authentication code. Verify those SMS
    appear in Promotions or Transactions. A separate personal message and
    promotion from the same phone number should stay in their own folders.
+10. On a disposable inbox, open **Settings → Backup & restore**. Automatic
+    backup should start off. Choose Daily and then Weekly and verify that the
+    selected schedule survives restart. Turn off **Keep latest backup only**
+    and back up twice with different SMS counts. Both copies should be available.
+    Restore the older one twice. Only missing SMS should be added on the first
+    restore, and the second should add none. Turn latest-only back on. After
+    a successful backup, only the newest local copy should remain.
 
 
 All three development variants include the writer and optional default SMS role. When another app holds the role,

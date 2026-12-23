@@ -24,7 +24,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 
@@ -78,7 +79,7 @@ private fun Context.firstPackageInstall(): Boolean {
 internal fun FirstRunSetupScreen(setup: FirstRunSetup, store: AppearanceStore, model: InboxModel,
     onPage: (SettingsPage) -> Unit) {
     val step = setup.step ?: return
-    val pinPreview = LocalConfiguration.current.screenHeightDp >= 600
+    val pinPreview = LocalWindowInfo.current.containerSize.height >= with(LocalDensity.current) { 600.dp.roundToPx() }
     BackHandler(step != SetupStep.APPEARANCE, onBack = setup::back)
     Column(Modifier.fillMaxSize()) {
         Text("Set up TextMan", Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp),
