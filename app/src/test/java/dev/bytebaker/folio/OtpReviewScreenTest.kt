@@ -134,6 +134,10 @@ class OtpReviewScreenTest {
             assertTrue(11L in PrivateMessageNotifications.activeMessageIds(app))
             ui.onNodeWithText("Select all").performClick()
             shown("2 selected")
+            ui.onNodeWithText("Delete (2)").performClick()
+            shown("Delete 2 OTP texts?")
+            ui.onNodeWithText("Cancel").performClick()
+            shown("2 selected")
             ui.runOnIdle {
                 val now = System.currentTimeMillis()
                 provider.add(12, "Bank", "OTP: 090876", now, Sms.MESSAGE_TYPE_INBOX, 0)
@@ -144,7 +148,8 @@ class OtpReviewScreenTest {
             shown("OTP: 090876")
             shown("1 selected")
             ui.onNodeWithText("Delete (1)").performClick()
-            shown("Delete 1 message?")
+            shown("Delete 1 OTP text?")
+            ui.captureFixtureScreen("otp-delete-dialog", dialog = true)
             ui.onAllNodes(hasAnyAncestor(isDialog()) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text))
                 .assertCountEquals(3)
             ui.onNodeWithText("Cancel").performClick()
@@ -181,7 +186,7 @@ class OtpReviewScreenTest {
             val before = anchor.getUnclippedBoundsInRoot()
             ui.onNodeWithText("OTP: 100024").performClick()
             ui.onNodeWithText("Delete (1)").performClick()
-            shown("Delete 1 message?")
+            shown("Delete 1 OTP text?")
             try {
                 pause.set(true)
                 ui.onNodeWithText("Delete").performClick()
@@ -205,20 +210,46 @@ class OtpReviewScreenTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun cleanupCutoffCanBeEnabledAndTurnedOffFromSettings() {
+        val schedule = OtpCleanupSchedule(ui.activity.applicationContext)
         openCleanup()
         ui.onNodeWithText("Clean up OTPs").assertIsNotEnabled()
         shown("Off")
         ui.onNodeWithText("Auto-delete OTP-only texts").performClick()
-        ui.onNodeWithText("New OTPs only").performClick()
-        ui.onNodeWithText("After 6 hours").performClick()
+        ui.onNodeWithText("New OTPs only").assertIsNotEnabled()
+        ui.onNodeWithText("Save").assertIsNotEnabled()
+        ui.onNodeWithText("After 6 hours").performClick().assertIsSelected()
+        ui.onNodeWithText("New OTPs only").performClick().assertIsOn()
+        ui.captureFixtureScreen("otp-expiry-dialog", dialog = true)
+        assertEquals(OtpRetention.OFF, schedule.retention)
+        ui.onNodeWithText("Save").performClick()
         shown("After 6 hours · New OTPs only")
-        val policy = OtpCleanupSchedule(ui.activity.applicationContext).expiry
+        val policy = schedule.expiry
         assertEquals(OtpRetention.SIX_HOURS, policy.retention)
         assertTrue(policy.newOnly)
         ui.captureFixtureScreen("otp-expiry")
         ui.onNodeWithText("Auto-delete OTP-only texts").performClick()
+        ui.onNodeWithText("After 6 hours").assertIsSelected()
+        ui.onNodeWithText("New OTPs only").assertIsOn().performClick()
+        ui.onNodeWithText("Save").assertIsEnabled()
+        ui.onNodeWithText("Cancel").performClick()
+        assertEquals(policy, schedule.expiry)
+        ui.onNodeWithText("Auto-delete OTP-only texts").performClick()
+        ui.onNodeWithText("New OTPs only").assertIsOn()
         ui.onNodeWithText("Off").performClick()
+        ui.onNodeWithText("Save").performClick()
         shown("Off")
-        assertEquals(OtpRetention.OFF, OtpCleanupSchedule(ui.activity.applicationContext).retention)
+        assertEquals(OtpExpiry(OtpRetention.OFF), schedule.expiry)
+    }
+
+    @Test
+    @Config(qualifiers = "w720dp-h320dp-land-xhdpi", fontScale = 1.5f)
+    fun expiryActionsStayReachableWithLargeTextInLandscape() {
+        openCleanup()
+        ui.onNodeWithText("Auto-delete OTP-only texts").performScrollTo().performClick()
+        ui.onNodeWithText("After 90 days").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("New OTPs only").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Save").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Cancel").assertIsDisplayed().performClick()
+        shown("Off")
     }
 }

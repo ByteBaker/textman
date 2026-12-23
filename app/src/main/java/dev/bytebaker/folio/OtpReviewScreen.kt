@@ -216,10 +216,16 @@ internal fun SmsCleanupReview(model: InboxModel, otpOnly: Boolean, onBack: () ->
                     entries.isNotEmpty() -> RequestSmsRoleButton { canDelete = store.canDelete() }
                 }
             }
-            if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-                title = { Text(if (selectedCount == 1) "Delete 1 message?" else "Delete $selectedCount messages?") },
-                dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
-                confirmButton = { TextButton(onClick = {
+            if (confirm) ConfirmSmsDeletion(
+                title = when {
+                    otpOnly -> if (selectedCount == 1) "Delete 1 OTP text?" else "Delete $selectedCount OTP texts?"
+                    selectedCount == 1 -> "Delete 1 message?"
+                    else -> "Delete $selectedCount messages?"
+                },
+                busy = deleting,
+                canWrite = canDelete && selectionCurrent && selectedCount > 0,
+                onDismiss = { confirm = false },
+                onConfirm = {
                     if (!deleting && current() && confirm && reviewedRevision == model.inboxRevision) {
                         confirm = false
                         val confirmed = selectable.filter { selected.containsKey(it.sms.id) }
@@ -236,7 +242,8 @@ internal fun SmsCleanupReview(model: InboxModel, otpOnly: Boolean, onBack: () ->
                             deleting = false
                         }
                     }
-                }) { Text("Delete") } })
+                },
+            )
         }
     }
 }

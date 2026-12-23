@@ -239,12 +239,15 @@ adb install -r app/build/outputs/apk/transport/app-transport.apk
 4. In **More options → Settings → Inbox Cleanup → Clean up OTPs**, add synthetic
    OTPs of different ages, a message that mentions OTP without giving a code, a
    starred OTP, and an archived OTP. The review should show only the eligible
-   code messages as SMS rows. Scroll down, select a code, cancel once, then confirm.
+   code messages as SMS rows. Scroll down, select a code and tap **Delete**.
+   The dialog should show the selected count. Cancel should keep the selection.
+   Tap **Delete** again and confirm.
    The deleted row should disappear while the neighboring rows stay in place.
    Verify the starred and archived messages still exist in a second SMS app.
-   In a disposable inbox, enable a cutoff and verify that automatic cleanup only
-   deletes eligible standalone codes once they reach that age. Android can delay
-   the scheduled job. With **New OTPs only** enabled, earlier codes should remain.
+   In a disposable inbox, open **Auto-delete OTP-only texts**. Select a duration,
+   turn on **New OTPs only** and cancel. The previous schedule should remain.
+   Repeat and tap **Save**. Only eligible standalone codes received after enabling
+   the setting should expire. Android can delay the scheduled job.
 5. In a disposable inbox, add a JioMart text and a Jio Payments Bank text with
    different carrier prefixes and letter case, a text from another business, and
    a text from a phone number. Open **Settings → Inbox Cleanup → Clean up other

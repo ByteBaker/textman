@@ -13,7 +13,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -100,10 +102,11 @@ internal fun SettingsLink(label: String, enabled: Boolean = true, action: () -> 
 }
 
 @Composable
-internal fun SettingsToggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = change)
-        .padding(horizontal = 16.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
+internal fun SettingsToggle(label: String, checked: Boolean, enabled: Boolean = true,
+    horizontalPadding: Dp = 16.dp, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
+        .padding(horizontal = horizontalPadding).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).alpha(if (enabled) 1f else 0.38f))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
