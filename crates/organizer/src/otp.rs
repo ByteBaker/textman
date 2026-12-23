@@ -1,5 +1,5 @@
 use crate::{
-    Category, Changes, Inbox, Mailbox, Message, PhoneSms, Source,
+    Category, Changes, Inbox, Mailbox, Message, PhoneSms,
     classification::{GOOGLE_LABEL, header_category, verification_code},
 };
 use regex::Regex;
@@ -30,9 +30,6 @@ static SIMPLE_NOTICE: LazyLock<Regex> = LazyLock::new(|| {
 #[uniffi::export]
 impl Inbox {
     pub fn otp_candidates(&self, cutoff: i64) -> Vec<CleanupCandidate> {
-        if self.source != Source::Phone {
-            return Vec::new();
-        }
         let changes = self.changes.lock().unwrap().clone();
         let mut found = Vec::new();
         for thread in self.threads.values() {
@@ -110,9 +107,7 @@ pub fn otp_cleanup_candidates(
 #[cfg(test)]
 mod tests {
     use super::otp_cleanup_candidates;
-    use crate::{
-        Category, Mailbox, PhoneSms, open_backup, open_phone_inbox, tests::BACKUP_FIXTURE,
-    };
+    use crate::{Category, Mailbox, PhoneSms, open_phone_inbox};
 
     fn incoming(id: i64, body: &str, time: i64) -> PhoneSms {
         PhoneSms {
@@ -228,12 +223,6 @@ mod tests {
         );
         assert!(
             otp_cleanup_candidates(messages(), "malformed".into(), cutoff, Default::default())
-                .is_empty()
-        );
-        assert!(
-            open_backup(BACKUP_FIXTURE.to_vec())
-                .unwrap()
-                .otp_candidates(i64::MAX)
                 .is_empty()
         );
     }

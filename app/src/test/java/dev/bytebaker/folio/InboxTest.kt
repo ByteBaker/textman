@@ -78,11 +78,14 @@ class InboxTest {
 
     @After fun closeProvider() { fixture?.close() }
 
-    private fun openFixture(name: String = "inbox.xml") {
+    private fun openFixture(name: String = "inbox.xml") =
+        openMessages(requireNotNull(javaClass.getResourceAsStream("/$name")))
+
+    private fun openMessages(input: java.io.InputStream) {
         val store = SyntheticSmsProvider()
         fixture = store
         ShadowContentResolver.registerProviderInternal("sms", store)
-        val elements = requireNotNull(javaClass.getResourceAsStream("/$name")).use {
+        val elements = input.use {
             DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it).getElementsByTagName("sms")
         }
         for (index in 0 until elements.length) {
@@ -371,7 +374,8 @@ class InboxTest {
         val links = (1..36).map { "https://example.com/item/$it" }
         val body = links.joinToString("\n")
         shown("Allow SMS access")
-        pick("""<smses><sms address="Mira" date="1" read="1" type="1" body="${links.joinToString("&#10;")}"/></smses>""")
+        openMessages("""<smses><sms address="Mira" date="1" read="1" type="1" body="${links.joinToString("&#10;")}"/></smses>""".byteInputStream())
+        dismissContactSuggestion()
         shown("Mira")
         ui.onNodeWithText("Mira").performClick()
         shown(body)
@@ -540,11 +544,12 @@ class InboxTest {
     fun threadShowsEachLocalDateOnceAcrossMidnight() {
         shown("Allow SMS access")
         val midnight = LocalDate.of(2026, 5, 12).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        pick("""<smses>
+        openMessages("""<smses>
             <sms address="Mira" date="${midnight - 60_000}" read="1" type="1" body="At the station"/>
             <sms address="Mira" date="$midnight" read="1" type="2" body="On my way"/>
             <sms address="Mira" date="${midnight + 60_000}" read="1" type="1" body="See you soon"/>
-        </smses>""")
+        </smses>""".byteInputStream())
+        dismissContactSuggestion()
         shown("See you soon")
         ui.onNodeWithText("Mira").performClick()
         shown("At the station")
@@ -696,11 +701,12 @@ class InboxTest {
     @Test
     fun globalSearchShowsConversationAndMessageMatchesFromTheSameSender() {
         shown("Allow SMS access")
-        pick("""<smses>
+        openMessages("""<smses>
             <sms address="Mira" date="3" read="1" type="1" body="Mira here, at the park"/>
             <sms address="Mira" date="2" read="1" type="1" body="Mira at the station"/>
             <sms address="City" date="1" read="1" type="1" body="INR 800 credited for Mira"/>
-        </smses>""")
+        </smses>""".byteInputStream())
+        dismissContactSuggestion()
         shown("Mira")
         ui.onNodeWithContentDescription("Search Messages").performClick()
         ui.onNode(hasSetTextAction()).performTextInput("Mira")
@@ -979,7 +985,8 @@ class InboxTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun horizontalSwipesReachEmptyFoldersAndVerticalScrollKeepsTheCurrentTab() {
         shown("Allow SMS access")
-        pick(requireNotNull(javaClass.getResourceAsStream("/busy-inbox.xml")).bufferedReader().use { it.readText() })
+        openFixture("busy-inbox.xml")
+        dismissContactSuggestion()
         shown("No messages in Personal")
         val list = ui.onNodeWithTag("Inbox list")
         list.performTouchInput { swipeLeft() }
@@ -1165,11 +1172,12 @@ class InboxTest {
         shown("Allow SMS access")
         val clipboard = ui.activity.getSystemService(ClipboardManager::class.java)
         ui.runOnIdle { clipboard.setPrimaryClip(ClipData.newPlainText("Test", "unchanged")) }
-        pick("""<smses>
+        openMessages("""<smses>
             <sms address="City Power" date="1" read="1" type="1" body="OTP: 004281. Ref 987654. Amount ₹2,500."/>
             <sms address="City Power" date="2" read="1" type="2" body="OTP: 123456"/>
             <sms address="City Power" date="3" read="1" type="1" body="Payment received. Ref 543210."/>
-        </smses>""")
+        </smses>""".byteInputStream())
+        dismissContactSuggestion()
         shown("No messages in Personal")
         ui.onNodeWithText("Transactions").performClick()
         shown("City Power")
@@ -1265,30 +1273,7 @@ class InboxTest {
     }
 
     @Test
-    fun pickerUsesSelectedBytesAndFailureKeepsTheCurrentInbox() {
-        shown("Allow SMS access")
-        pick("""<smses><sms address="Test Bank" date="1700000000123" read="0" type="1" body="₹800 credited"/></smses>""")
-        shown("No messages in Personal")
-        ui.onNodeWithText("Clear filters").assertDoesNotExist()
-        ui.onNodeWithText("Personal").assertIsSelected()
-        ui.onNodeWithText("Transactions").performClick()
-        shown("Test Bank")
-        ui.onNodeWithText("Mira").assertDoesNotExist()
-        pick("<broken>")
-        shown("Couldn’t open this backup")
-        ui.onNodeWithText("OK").performClick()
-        shown("Backup & restore")
-        ui.onNodeWithContentDescription("Back").performClick()
-        ui.onNodeWithContentDescription("Back").performClick()
-        shown("Test Bank")
-        ui.onNodeWithContentDescription("More options").performClick()
-        ui.onNodeWithText("Close backup").performClick()
-        shown("Allow SMS access")
-        ui.onNodeWithText("Test Bank").assertDoesNotExist()
-    }
-
-    @Test
-    fun permissionDenialKeepsBackupAndNewMessageAvailable() {
+    fun permissionDenialKeepsNewMessageAvailableWithoutABackupViewer() {
         shown("Allow SMS access")
         ui.onNodeWithText("Allow SMS access").performClick()
         ui.runOnIdle {
@@ -1297,7 +1282,7 @@ class InboxTest {
             assertTrue(ui.activity.activityResultRegistry.dispatchResult(request.requestCode, false))
         }
         shown("Read your messages")
-        ui.onNodeWithText("Open SMS backup").assertIsDisplayed()
+        ui.onNodeWithText("Open SMS backup").assertDoesNotExist()
         ui.onNodeWithContentDescription("New message").assertIsDisplayed()
         ui.onNodeWithText("Mira").assertDoesNotExist()
     }
@@ -1670,7 +1655,8 @@ class InboxTest {
     @Test
     fun revisitingUnfilteredFoldersPreservesScrollAndHidesOtherRows() {
         shown("Allow SMS access")
-        pick(requireNotNull(javaClass.getResourceAsStream("/busy-inbox.xml")).bufferedReader().use { it.readText() })
+        openFixture("busy-inbox.xml")
+        dismissContactSuggestion()
         shown("No messages in Personal")
         ui.onNodeWithText("Transactions").performClick()
         shown("VK-EXAMPLEBANK-T")
@@ -1693,10 +1679,11 @@ class InboxTest {
     fun bodySearchOpensTheCompleteMessageWhenTheMatchIsLate() {
         shown("Allow SMS access")
         val body = "आपका विवरण देखें। ".repeat(20) + "ref SHIFT91 for this appointment."
-        pick("""<smses>
+        openMessages("""<smses>
             <sms address="Service" date="1" read="1" type="1" body="$body"/>
             <sms address="Service" date="2" read="1" type="1" body="Next appointment is Monday."/>
-        </smses>""")
+        </smses>""".byteInputStream())
+        dismissContactSuggestion()
         shown("Service")
         ui.onNodeWithContentDescription("Search Messages").performClick()
         ui.onNode(hasSetTextAction()).performTextInput("shift91")
@@ -1815,22 +1802,6 @@ class InboxTest {
         ui.runOnIdle { assertTrue(secureWindow()) }
         ui.onNodeWithText("Hide in Recents").assertIsOn().performClick()
         ui.runOnIdle { assertFalse(secureWindow()) }
-    }
-
-    private fun pick(xml: String) {
-        option("Settings")
-        ui.onNodeWithText("Backup & restore").performClick()
-        val openXml = hasText("Open SMS backup (XML)") and isEnabled()
-        ui.waitUntil(10_000) { ui.onAllNodes(openXml).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNode(openXml).performScrollTo().performClick()
-        ui.runOnIdle {
-            val activity = shadowOf(ui.activity)
-            val request = activity.nextStartedActivityForResult.intent
-            assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.action)
-            val uri = Uri.parse("content://test/backup.xml")
-            shadowOf(ui.activity.contentResolver).registerInputStream(uri, xml.byteInputStream())
-            activity.receiveResult(request, Activity.RESULT_OK, Intent().setData(uri))
-        }
     }
 
     @Test

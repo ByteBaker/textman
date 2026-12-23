@@ -1,11 +1,9 @@
 package dev.bytebaker.folio
 
 import android.Manifest
-import android.net.Uri
 import android.os.CancellationSignal
 import android.os.Looper
 import android.provider.Telephony.Sms
-import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
@@ -189,21 +187,13 @@ class InboxStartupTest {
     }
 
     @Test
-    fun deniedAccessStartsInSetupAndAnExplicitBackupClosesBackToSetup() {
+    fun deniedAccessStartsInSetupWithAnEmptyInbox() {
         shadowOf(app).denyPermissions(Manifest.permission.READ_SMS)
         val model = InboxModel(app)
         model.onStart()
         assertEquals(InboxSource.SETUP, model.source)
         assertEquals(PhoneIssue.PERMISSION, model.phoneIssue)
         assertFalse(model.loading)
-        assertTrue(model.rows.isEmpty())
-        val file = File(app.cacheDir, "selected-inbox.xml")
-        file.writeText("""<smses><sms address="Backup sender" date="10" read="1" type="1" body="From a chosen file"/></smses>""")
-        model.load(Uri.fromFile(file))
-        await { model.source == InboxSource.BACKUP && model.rows.isNotEmpty() }
-        assertEquals("Backup sender", model.rows.single().address)
-        model.closeBackup()
-        assertEquals(InboxSource.SETUP, model.source)
         assertTrue(model.rows.isEmpty())
         model.onStop()
     }
@@ -352,7 +342,7 @@ class InboxStartupTest {
     }
 
     @Test
-    fun openingABackupWhileThePhoneCursorIsRunningDiscardsTheLatePhoneResult() {
+    fun revokingPermissionWhileThePhoneCursorIsRunningDiscardsTheLateResult() {
         shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
         val read = PausedSmsRead(atPosition = 140)
         SyntheticSmsProvider(onRow = read::onRow).use { provider ->
@@ -365,13 +355,10 @@ class InboxStartupTest {
                 model.onStart()
                 await { read.waiting }
                 assertTrue(model.rowsPending && model.rows.isEmpty())
-                val file = File(app.cacheDir, "interrupt-reading.xml")
-                file.writeText("""<smses><sms address="Backup sender" date="1" read="1" type="1" body="In the file"/></smses>""")
-                model.load(Uri.fromFile(file))
-                await { model.source == InboxSource.BACKUP && model.rows.isNotEmpty() }
+                shadowOf(app).denyPermissions(Manifest.permission.READ_SMS)
                 read.release()
-                await { provider.latestCursor.isClosed }
-                assertEquals(listOf("Backup sender"), model.rows.map { it.address })
+                await { provider.latestCursor.isClosed && model.source == InboxSource.SETUP }
+                assertTrue(model.rows.isEmpty())
             } finally {
                 read.release()
                 model.onStop()

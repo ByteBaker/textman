@@ -91,7 +91,7 @@ fn combined_threads_keep_chronological_history_and_original_provider_addresses()
 
     let legacy = open_phone_inbox(messages(), String::new());
     legacy.set_mailbox(first.into(), Some(Mailbox::Blocked));
-    let filed = legacy.refresh_grouped_phone(messages(), aliases).unwrap();
+    let filed = legacy.refresh_grouped_phone(messages(), aliases);
     assert!(filed.rows(None, false, false, String::new()).is_empty());
     assert_eq!(
         filed
@@ -113,20 +113,18 @@ fn otps_and_promotions_have_their_own_folders_within_the_same_number() {
     ]);
     let personal = phone_sms(1, local, "Meet at six");
     let inbox = open_grouped_phone_inbox(vec![personal], String::new(), vec![], aliases.clone());
-    let next = inbox
-        .refresh_grouped_phone(
-            vec![
-                phone_sms(1, local, "Meet at six"),
-                phone_sms(2, number, "OTP: 004281"),
-                PhoneSms {
-                    outgoing: true,
-                    ..phone_sms(3, number, "See you then")
-                },
-                phone_sms(4, local, "Flash sale: 20% off today."),
-            ],
-            aliases,
-        )
-        .unwrap();
+    let next = inbox.refresh_grouped_phone(
+        vec![
+            phone_sms(1, local, "Meet at six"),
+            phone_sms(2, number, "OTP: 004281"),
+            PhoneSms {
+                outgoing: true,
+                ..phone_sms(3, number, "See you then")
+            },
+            phone_sms(4, local, "Flash sale: 20% off today."),
+        ],
+        aliases,
+    );
     let personal = next.rows(Some(Category::Personal), false, false, String::new());
     let transactions = next.rows(Some(Category::Transactions), false, false, String::new());
     assert_eq!(
@@ -232,9 +230,8 @@ fn sender_wide_rules_apply_to_new_aliases_during_provider_refresh() {
     inbox.set_mailbox(local.into(), Some(Mailbox::Archive));
     inbox.move_thread(local.into(), Some(Category::Promotions));
     let aliases = HashMap::from([(international.into(), international.into())]);
-    let next = inbox
-        .refresh_grouped_phone(vec![phone_sms(2, international, "Meet tomorrow")], aliases)
-        .unwrap();
+    let next =
+        inbox.refresh_grouped_phone(vec![phone_sms(2, international, "Meet tomorrow")], aliases);
     assert_eq!(
         next.mailbox_for_address(international.into()),
         Some(Mailbox::Archive)
@@ -389,14 +386,24 @@ fn selected_phone_messages_respect_category_mailbox_and_individual_ids() {
     );
 }
 
-pub(super) const BACKUP_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/inbox.xml");
+fn fixture_inbox(xml: &[u8], saved: String) -> Arc<Inbox> {
+    let rows = backup::read_xml(xml)
+        .unwrap()
+        .into_iter()
+        .map(|sms| PhoneSms {
+            id: sms.id,
+            address: sms.address,
+            body: sms.body,
+            time: sms.received_at,
+            outgoing: sms.outgoing,
+            unread: !sms.read,
+        })
+        .collect();
+    open_phone_inbox(rows, saved)
+}
 
 fn fixture_phone(saved: String) -> Arc<Inbox> {
-    Arc::new(Inbox::new(
-        backup::read_backup(BACKUP_FIXTURE).unwrap(),
-        Changes::restore(&saved),
-        Source::Phone,
-    ))
+    fixture_inbox(include_bytes!("../tests/fixtures/inbox.xml"), saved)
 }
 
 #[test]
@@ -486,7 +493,7 @@ fn latest_incoming_wins_despite_replies_and_timestamp_ties() {
         <sms address="Shop" type="1" date="100" read="0" body="Order delivered"/>
         <sms address="SHOP" type="1" date="150" read="0" body="Flash sale"/>
     </smses>"#;
-    let inbox = open_backup(xml.as_bytes().to_vec()).unwrap();
+    let inbox = fixture_inbox(xml.as_bytes(), String::new());
     let rows = inbox.rows(None, false, false, "".into());
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].category, Category::Transactions);
@@ -497,7 +504,6 @@ fn latest_incoming_wins_despite_replies_and_timestamp_ties() {
         inbox.rows(Some(Category::Promotions), false, false, "".into())[0].address,
         "SHOP"
     );
-    assert!(open_backup(b"broken".to_vec()).is_none());
 }
 
 #[test]
@@ -507,7 +513,7 @@ fn folder_views_keep_receipts_and_offers_from_one_sender_separate() {
         <sms address="Bank" type="2" date="11" read="1" body="Thanks"/>
         <sms address="Bank" type="1" date="10" read="0" body="INR 500 credited"/>
     </smses>"#;
-    let inbox = open_backup(xml.as_bytes().to_vec()).unwrap();
+    let inbox = fixture_inbox(xml.as_bytes(), String::new());
     let rows = |category, unread, query: &str| inbox.rows(category, false, unread, query.into());
     let transactions = Some(Category::Transactions);
     let promotions = Some(Category::Promotions);
@@ -651,19 +657,15 @@ fn phone_restart_restores_stars_moves_and_read_state_without_message_bodies() {
     assert!(next.rows(folder, false, true, String::new()).is_empty());
     let empty = open_phone_inbox(Vec::new(), next.phone_changes().unwrap());
     assert!(empty.rows(folder, false, false, String::new()).is_empty());
-    let file = open_backup(BACKUP_FIXTURE.to_vec()).unwrap();
-    assert!(file.phone_changes().is_none());
 }
 
 #[test]
 fn phone_refresh_shares_edits_until_the_new_rows_are_displayed() {
     let old = open_phone_inbox(vec![phone_sms(3, "Shop", "Old text")], String::new());
-    let fresh = old
-        .refresh_phone(vec![
-            phone_sms(4, "Shop", "New text"),
-            phone_sms(3, "Shop", "Old text"),
-        ])
-        .unwrap();
+    let fresh = old.refresh_phone(vec![
+        phone_sms(4, "Shop", "New text"),
+        phone_sms(3, "Shop", "Old text"),
+    ]);
     old.open("Shop".into()).unwrap();
     old.move_thread("Shop".into(), Some(Category::Promotions));
     old.toggle_star(3);
@@ -678,14 +680,8 @@ fn phone_refresh_shares_edits_until_the_new_rows_are_displayed() {
     );
     fresh.open("Shop".into()).unwrap();
     assert!(fresh.rows(folder, false, true, String::new()).is_empty());
-    let cleared = fresh.refresh_phone(Vec::new()).unwrap();
+    let cleared = fresh.refresh_phone(Vec::new());
     assert!(cleared.rows(None, false, false, String::new()).is_empty());
-    assert!(
-        open_backup(BACKUP_FIXTURE.to_vec())
-            .unwrap()
-            .refresh_phone(Vec::new())
-            .is_none()
-    );
 }
 
 #[test]
@@ -967,7 +963,7 @@ fn refresh_reclassifies_changed_incoming_text_and_its_replies_without_reusing_ma
         ]
     };
     let reopened = open_phone_inbox(replacement(), old.phone_changes().unwrap());
-    let refreshed = old.refresh_phone(replacement()).unwrap();
+    let refreshed = old.refresh_phone(replacement());
     for data in [reopened, refreshed] {
         assert!(!data.cleanup_protected(1, "Bank".into(), 1234));
         let rows = data.rows(Some(Category::Transactions), false, false, String::new());
@@ -981,9 +977,7 @@ fn refresh_reclassifies_changed_incoming_text_and_its_replies_without_reusing_ma
             2
         );
     }
-    let incoming = old
-        .refresh_phone(vec![phone_sms(2, "Bank", "Thanks")])
-        .unwrap();
+    let incoming = old.refresh_phone(vec![phone_sms(2, "Bank", "Thanks")]);
     assert_eq!(
         incoming.rows(None, false, false, String::new())[0].category,
         Category::Personal
@@ -993,12 +987,10 @@ fn refresh_reclassifies_changed_incoming_text_and_its_replies_without_reusing_ma
 #[test]
 fn late_folder_edit_cannot_follow_a_recycled_provider_id() {
     let old = open_phone_inbox(vec![phone_sms(4, "Old", "Before")], String::new());
-    let next = old
-        .refresh_phone(vec![PhoneSms {
-            unread: false,
-            ..phone_sms(4, "New", "After")
-        }])
-        .unwrap();
+    let next = old.refresh_phone(vec![PhoneSms {
+        unread: false,
+        ..phone_sms(4, "New", "After")
+    }]);
     old.move_rows(vec!["Old".into()], None, Some(Category::Promotions));
     old.set_rows_read(vec!["Old".into()], None, false);
     old.toggle_star(4);
@@ -1079,7 +1071,7 @@ fn phone_index_matches_folder_rows_after_moves_reads_stars_and_filing() {
     assert_eq!(bank[0].unread_count, 1);
 
     // A background refresh shares live edits until Android swaps in its new snapshot.
-    let refreshed = inbox.refresh_phone(texts()).unwrap();
+    let refreshed = inbox.refresh_phone(texts());
     inbox.move_rows(
         vec!["Bank".into()],
         Some(Category::Promotions),
@@ -1122,10 +1114,4 @@ fn phone_index_matches_folder_rows_after_moves_reads_stars_and_filing() {
             state.values().filter(|s| s.1 == filed && s.2).count()
         );
     }
-    assert!(
-        open_backup(BACKUP_FIXTURE.to_vec())
-            .unwrap()
-            .phone_index()
-            .is_empty()
-    );
 }

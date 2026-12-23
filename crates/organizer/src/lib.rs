@@ -304,12 +304,6 @@ impl Changes {
     }
 }
 
-#[derive(PartialEq, Eq)]
-enum Source {
-    Backup,
-    Phone,
-}
-
 /// Local filing by sender. Android continues to receive messages from these addresses.
 #[derive(uniffi::Enum, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Mailbox {
@@ -323,7 +317,6 @@ pub struct Inbox {
     aliases: HashMap<String, String>,
     classifications: Vec<u8>,
     changes: Arc<Mutex<Changes>>,
-    source: Source,
 }
 
 #[derive(uniffi::Record)]
@@ -373,30 +366,19 @@ impl Inbox {
         self.threads.get(key)
     }
 
-    fn new(
-        messages: impl IntoIterator<Item = Message>,
-        changes: Arc<Mutex<Changes>>,
-        source: Source,
-    ) -> Self {
-        Self::grouped(messages, changes, source, HashMap::new())
-    }
-
     fn grouped(
         messages: impl IntoIterator<Item = Message>,
         changes: Arc<Mutex<Changes>>,
-        source: Source,
         aliases: HashMap<String, String>,
     ) -> Self {
         let mut threads = HashMap::<String, Thread>::new();
         let mut classifications = Vec::new();
         for mut message in messages {
-            if source == Source::Phone {
-                classifications.push(match message.category {
-                    Category::Personal => 1,
-                    Category::Transactions => 2,
-                    Category::Promotions => 3,
-                });
-            }
+            classifications.push(match message.category {
+                Category::Personal => 1,
+                Category::Transactions => 2,
+                Category::Promotions => 3,
+            });
             let alias = aliases.get(&message.address);
             message.group = alias.cloned();
             // Only phone numbers inherit the latest ordinary message's folder.
@@ -446,19 +428,8 @@ impl Inbox {
             aliases,
             classifications,
             changes,
-            source,
         }
     }
-}
-
-#[uniffi::export]
-pub fn open_backup(bytes: Vec<u8>) -> Option<Arc<Inbox>> {
-    let messages = backup::read_backup(&bytes).ok()?;
-    Some(Arc::new(Inbox::new(
-        messages,
-        Default::default(),
-        Source::Backup,
-    )))
 }
 
 #[uniffi::export]
@@ -511,7 +482,6 @@ pub fn open_grouped_phone_inbox(
     let inbox = Inbox::grouped(
         phone_messages(messages, None, labels),
         Changes::restore(&saved),
-        Source::Phone,
         aliases,
     );
     // Only the initial load may migrate saved edits. A background refresh
@@ -556,9 +526,6 @@ impl Inbox {
 
     /// Export resolved folder and display state by provider ID. The index has no row-order contract.
     pub fn phone_index(&self) -> Vec<IndexedMessage> {
-        if self.source != Source::Phone {
-            return Vec::new();
-        }
         let changes = self.changes.lock().unwrap().clone();
         let mut index = Vec::with_capacity(self.classifications.len());
         for (address, thread) in &self.threads {
@@ -586,14 +553,11 @@ impl Inbox {
     }
 
     pub fn phone_changes(&self) -> Option<String> {
-        if self.source != Source::Phone {
-            return None;
-        }
         serde_json::to_string(&*self.changes.lock().unwrap()).ok()
     }
 
     /// User edits on either snapshot remain visible while Android reloads the provider.
-    pub fn refresh_phone(&self, messages: Vec<PhoneSms>) -> Option<Arc<Inbox>> {
+    pub fn refresh_phone(&self, messages: Vec<PhoneSms>) -> Arc<Inbox> {
         self.refresh_grouped_phone(messages, self.aliases.clone())
     }
 
@@ -601,16 +565,12 @@ impl Inbox {
         &self,
         messages: Vec<PhoneSms>,
         aliases: HashMap<String, String>,
-    ) -> Option<Arc<Inbox>> {
-        if self.source != Source::Phone {
-            return None;
-        }
-        Some(Arc::new(Self::grouped(
+    ) -> Arc<Inbox> {
+        Arc::new(Self::grouped(
             phone_messages(messages, Some(self), Vec::new()),
             Arc::clone(&self.changes),
-            Source::Phone,
             aliases,
-        )))
+        ))
     }
 
     pub fn rows(
@@ -635,9 +595,6 @@ impl Inbox {
         mailbox: Option<Mailbox>,
         message_ids: Option<Vec<i64>>,
     ) -> Vec<PhoneSms> {
-        if self.source != Source::Phone {
-            return Vec::new();
-        }
         let ids = message_ids.map(|ids| ids.into_iter().collect::<HashSet<_>>());
         let changes = self.changes.lock().unwrap();
         let mut messages = Vec::new();
@@ -758,9 +715,6 @@ impl Inbox {
         body: String,
         time: i64,
     ) -> bool {
-        if self.source != Source::Phone {
-            return false;
-        }
         let Some(message) = self.thread(&address).and_then(|thread| {
             thread.messages.iter().find(|sms| {
                 sms.id == id

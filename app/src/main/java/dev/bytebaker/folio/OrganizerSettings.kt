@@ -34,7 +34,7 @@ internal enum class SettingsPage(val title: String) {
 }
 
 @Composable
-internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model: InboxModel, openFile: () -> Unit,
+internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model: InboxModel,
     onPage: (SettingsPage?) -> Unit) {
     fun back() = onPage(when (page) {
         SettingsPage.ROOT -> null
@@ -47,7 +47,7 @@ internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model
         Text(page.title, fontSize = 22.sp)
     }
     when (page) {
-        SettingsPage.BACKUP -> BackupSettings(model, store, openFile, onClose = { onPage(null) })
+        SettingsPage.BACKUP -> BackupSettings(model, store)
         SettingsPage.BLOCKLIST -> BlocklistScreen(model)
         SettingsPage.PREVIEW_SENDERS -> PreviewSenderSettings()
         else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

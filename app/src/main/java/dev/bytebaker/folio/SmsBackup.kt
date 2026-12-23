@@ -101,7 +101,11 @@ private suspend fun readLegacy(file: File, visit: (TextMessage) -> Unit) {
     }
 }
 
-internal class RestorePreview(val info: BackupInfo, internal val file: File) : AutoCloseable {
+internal class RestorePreview(
+    val info: BackupInfo, internal val file: File, val existing: Int, val sent: Int,
+    val firstDate: Long, val lastDate: Long,
+) : AutoCloseable {
+    val missing get() = info.count - existing
     override fun close() { file.delete() }
 }
 
@@ -334,9 +338,28 @@ internal class SmsBackup(context: Context) {
                 else -> checkNotNull(app.contentResolver.openInputStream(uri))
             }
             source.use { copyBounded(it, copy) }
-            val info = inspect(copy)
+            val digest = MessageDigest.getInstance("SHA-256")
+            val remaining = HashMap<String, Int>()
+            var sent = 0
+            var firstDate = Long.MAX_VALUE
+            var lastDate = 0L
+            val info = inspect(copy) { _, sms ->
+                val key = sms.identity(digest)
+                remaining[key] = (remaining[key] ?: 0) + 1
+                if (sms.type == Sms.MESSAGE_TYPE_SENT) sent++
+                firstDate = minOf(firstDate, sms.date)
+                lastDate = maxOf(lastDate, sms.date)
+            }
             check(older == null || info == older)
-            RestorePreview(info, copy)
+            // Each phone row covers only one copy. Read and lock flags may have changed.
+            var existing = 0
+            phoneMessages { sms ->
+                val key = sms.identity(digest)
+                val copies = remaining[key] ?: return@phoneMessages
+                if (copies == 1) remaining.remove(key) else remaining[key] = copies - 1
+                existing++
+            }
+            RestorePreview(info, copy, existing, sent, firstDate, lastDate)
         } catch (failure: Exception) {
             copy.delete()
             throw failure
@@ -361,6 +384,7 @@ internal class SmsBackup(context: Context) {
 
     suspend fun restore(preview: RestorePreview): RestoreResult = serialized {
         check(app.holdsSmsRole())
+        // Recheck the file and inbox because messages may have arrived during confirmation.
         val digest = MessageDigest.getInstance("SHA-256")
         val present = HashMap<String, IntArray>()
         val verified = inspect(preview.file) { _, sms ->

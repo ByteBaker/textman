@@ -61,7 +61,6 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,11 +95,10 @@ val Category.label get() = name.lowercase().replaceFirstChar { it.uppercase() }
 internal fun Folio(model: InboxModel, appearance: AppearanceStore, activity: Activity) {
     var settings by rememberSaveable(stateSaver = settingsPageSaver) { mutableStateOf<SettingsPage?>(null) }
     val setup = remember(activity) { FirstRunSetup(activity) }
-    var backupRequest by rememberSaveable { mutableIntStateOf(0) }
-    val inboxState = key(model.source, if (model.source == InboxSource.BACKUP) backupRequest else 0) {
+    val inboxState = key(model.source) {
         rememberSaveableStateHolder()
     }
-    var searchOrigin by remember(model.source, backupRequest) { mutableStateOf<Filters?>(null) }
+    var searchOrigin by remember(model.source) { mutableStateOf<Filters?>(null) }
     LaunchedEffect(model.notificationOpenRevision) {
         if (model.notificationOpenRevision != 0L) {
             settings = null
@@ -121,12 +119,6 @@ internal fun Folio(model: InboxModel, appearance: AppearanceStore, activity: Act
         onDispose { if (archiveVisible && !wasSecure) activity.window.clearFlags(flag) }
     }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
-    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) model.load(uri, onOpened = {
-            settings = null; backupRequest++
-        })
-    }
-    fun openFile() = file.launch(arrayOf("text/xml", "application/xml", "application/octet-stream"))
     val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionDenied = !granted
         model.openPhone()
@@ -154,28 +146,20 @@ internal fun Folio(model: InboxModel, appearance: AppearanceStore, activity: Act
                         SmsCleanupReview(model, otpOnly = page == SettingsPage.OTP_REVIEW) { settings = SettingsPage.INBOX_CLEANUP }
                     page != null -> OrganizerSettings(
                         if (page == SettingsPage.OTP_REVIEW || page == SettingsPage.BUSINESS_REVIEW) SettingsPage.INBOX_CLEANUP else page,
-                        appearance, model, ::openFile, onPage = { next ->
+                        appearance, model, onPage = { next ->
                             settings = if (setup.step != null &&
                                 (next == SettingsPage.ROOT || page == SettingsPage.PREVIEW_SENDERS && next == SettingsPage.PRIVACY)
                             ) null else next
                         })
                     conversation != null -> ThreadScreen(model, conversation)
-                    setup.step != null && model.source != InboxSource.BACKUP ->
+                    setup.step != null ->
                         FirstRunSetupScreen(setup, appearance, model, onPage = { settings = it })
-                    else -> inboxState.SaveableStateProvider("inbox") { InboxScreen(model, ::usePhone, ::openFile,
+                    else -> inboxState.SaveableStateProvider("inbox") { InboxScreen(model, ::usePhone,
                         searchOrigin = searchOrigin, setSearchOrigin = { searchOrigin = it },
                         needsSettings = permissionDenied && !activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS),
                         onSettings = { settings = SettingsPage.ROOT }, openArchive = openArchive) }
                 }
             }
-        }
-        if (model.invalidFile) {
-            AlertDialog(
-                onDismissRequest = { model.invalidFile = false },
-                title = { Text("Couldn’t open this backup") },
-                text = { Text("Choose an uncompressed SMS Backup & Restore XML file with sent or received texts, up to 8 MiB and 10,000 records. Your inbox hasn’t changed.") },
-                confirmButton = { TextButton(onClick = { model.invalidFile = false }) { Text("OK") } },
-            )
         }
         model.smsDeleteRequest?.let { SmsDeleteDialog(model, it) }
     }
@@ -186,7 +170,7 @@ private val composeClearance = 102.dp
 
 @Composable
 private fun InboxScreen(model: InboxModel,
-    usePhone: () -> Unit, openFile: () -> Unit, needsSettings: Boolean, searchOrigin: Filters?,
+    usePhone: () -> Unit, needsSettings: Boolean, searchOrigin: Filters?,
     setSearchOrigin: (Filters?) -> Unit, onSettings: () -> Unit, openArchive: () -> Unit) {
     val searching = searchOrigin != null || model.filters.query.isNotEmpty()
     val archiveSearch = searchOrigin?.mailbox == Mailbox.ARCHIVE && model.archiveLock.enabled
@@ -199,7 +183,6 @@ private fun InboxScreen(model: InboxModel,
     val filter = model.filters
     fun selectedAddresses() = model.rows.filter { it.matchId in selected }.map { it.address }.toSet()
     val setup = model.source == InboxSource.SETUP
-    val backup = model.source == InboxSource.BACKUP
     val global = filter.mailbox != null || (filter.category == null && !filter.starred)
     fun closeSearch() {
         model.filter(searchOrigin ?: Filters())
@@ -280,11 +263,7 @@ private fun InboxScreen(model: InboxModel,
                 }
                 else -> {
                     if (global) IconButton(onClick = ::closePage) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to inbox") }
-                    val title = when {
-                        backup -> "Backup"
-                        global -> filter.mailbox?.label ?: "All messages"
-                        else -> "Messages"
-                    }
+                    val title = if (global) filter.mailbox?.label ?: "All messages" else "Messages"
                     if (setup) Spacer(Modifier.weight(1f))
                     else Text(title, Modifier.weight(1f), fontSize = if (modern) 32.sp else 28.sp,
                         fontWeight = if (modern) FontWeight.Bold else FontWeight.Medium)
@@ -341,7 +320,7 @@ private fun InboxScreen(model: InboxModel,
                                 menu = false; model.filter(filter.copy(unread = !filter.unread))
                             }
                             InboxOption("Mark all as read", Icons.Default.Done) { menu = false; markAll = true }
-                            if (!backup) InboxOption("Refresh", Icons.Default.Refresh) { menu = false; model.openPhone() }
+                            InboxOption("Refresh", Icons.Default.Refresh) { menu = false; model.openPhone() }
                             MenuDivider()
                             InboxOption("All messages", Icons.Default.List) { menu = false; model.filter(Filters(category = null)) }
                             if (filter.mailbox != Mailbox.ARCHIVE) InboxOption("Archive", ImageVector.vectorResource(R.drawable.archive)) {
@@ -350,7 +329,6 @@ private fun InboxScreen(model: InboxModel,
                             MenuDivider()
                         }
                         InboxOption("Settings", Icons.Default.Settings) { menu = false; onSettings() }
-                        if (backup) InboxOption("Close backup", Icons.Default.Close) { menu = false; model.closeBackup() }
                     }
                 }
             }
@@ -382,7 +360,6 @@ private fun InboxScreen(model: InboxModel,
                             Button(onClick = usePhone) { Text(when {
                                 unavailable -> "Try again"; needsSettings -> "Open settings"; else -> "Allow SMS access"
                             }) }
-                            TextButton(onClick = openFile) { Text("Open SMS backup") }
                             if (host != null && (contactsAllowed || host.offerContactAccess)) {
                                 HorizontalDivider()
                                 Text(if (contactsAllowed) "Contacts access allowed" else "Contact names and photos",
@@ -403,21 +380,20 @@ private fun InboxScreen(model: InboxModel,
                     val onPick: (InboxRow) -> Unit = { row ->
                         selected = if (row.matchId in selected) selected - row.matchId else selected + row.matchId
                     }
-                    val clearance = if (backup) 0.dp else composeClearance
                     BoxWithConstraints(Modifier.fillMaxSize().testTag("Inbox list")) {
                         val stackTime = maxWidth < 270.dp * LocalDensity.current.fontScale
                         if (pager != null) {
-                            FolderPager(pager, model, stackTime, clearance, selected, onPick,
+                            FolderPager(pager, model, stackTime, selected, onPick,
                                 swipeEnabled = selected.isEmpty())
                         } else {
                             FolderPage(filter, model.rows.takeUnless { model.rowsPending || model.loading || (model.loadingHistory && it.isEmpty()) },
-                                rememberLazyListState(), stackTime, clearance, selected,
+                                rememberLazyListState(), stackTime, selected,
                                 onPick, model::open, clearFilters = { model.filter(filter.copy(unread = false, query = "")) })
                         }
                     }
                 }
             }
-            if (!backup && !searching && selected.isEmpty()) {
+            if (!searching && selected.isEmpty()) {
                 val dark = colors.isDarkPalette
                 FloatingActionButton(onClick = { if (!MessagingActions.compose(context))
                     Toast.makeText(context, "Couldn’t open the message editor", Toast.LENGTH_SHORT).show() },
@@ -491,7 +467,7 @@ private fun SearchHit(row: InboxRow, open: () -> Unit) {
 }
 
 @Composable
-private fun FolderPager(pager: PagerState, model: InboxModel, stackTime: Boolean, clearance: Dp,
+private fun FolderPager(pager: PagerState, model: InboxModel, stackTime: Boolean,
     selected: Set<Long>, onPick: (InboxRow) -> Unit, swipeEnabled: Boolean) {
     val filter = model.filters
     val pick by rememberUpdatedState(onPick)
@@ -523,7 +499,7 @@ private fun FolderPager(pager: PagerState, model: InboxModel, stackTime: Boolean
         val accessibility = if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
         Box(Modifier.fillMaxSize().testTag("Folder page " + (folder?.label ?: "Starred")).then(accessibility)) {
             FolderPage(expected, rows?.takeUnless { it.isEmpty() && model.loadingHistory }, listStates[index], stackTime,
-                clearance, selected, onPick = { row ->
+                selected, onPick = { row ->
                     if (model.filters == expected && !model.rowsPending && !model.loadingHistory && model.inboxRevision == revision) pick(row)
                 },
                 open = { row ->
@@ -554,11 +530,11 @@ private fun adjacentRows(model: InboxModel, folder: Category?, unread: Boolean):
 
 @Composable
 private fun FolderPage(filter: Filters, rows: List<InboxRow>?, listState: LazyListState, stackTime: Boolean,
-    clearance: Dp, selected: Set<Long>, onPick: (InboxRow) -> Unit,
+    selected: Set<Long>, onPick: (InboxRow) -> Unit,
     open: (InboxRow) -> Unit, clearFilters: () -> Unit) {
     when {
         rows == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        rows.isNotEmpty() -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = clearance)) {
+        rows.isNotEmpty() -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = composeClearance)) {
             items(rows, key = { if (filter.starred) it.matchId else it.address }) { row ->
                 Preview(row, stackTime, row.matchId in selected, onLongClick = { onPick(row) }) {
                     if (selected.isEmpty()) open(row) else onPick(row)

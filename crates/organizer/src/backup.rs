@@ -1,4 +1,3 @@
-use crate::{Message, PhoneSms};
 use quick_xml::{Reader, events::Event};
 use std::{
     borrow::Cow,
@@ -8,7 +7,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_RECORDS: i64 = 250_000;
 const INVALID: &str = "Invalid SMS backup";
 
 #[derive(uniffi::Record)]
@@ -23,48 +23,18 @@ pub struct XmlSms {
     pub locked: bool,
 }
 
-pub fn read_backup(bytes: &[u8]) -> Result<Vec<Message>, &'static str> {
-    read_xml(bytes).map(|rows| {
-        rows.into_iter()
-            .map(|sms| {
-                PhoneSms {
-                    id: sms.id,
-                    address: sms.address,
-                    body: sms.body,
-                    time: sms.received_at,
-                    outgoing: sms.outgoing,
-                    unread: !sms.read,
-                }
-                .into()
-            })
-            .collect()
-    })
-}
-
-/// Read a UTF-8 SMS Backup & Restore file without following external references.
-/// IDs count all top-level records, including those skipped during import.
-fn read_xml(bytes: &[u8]) -> Result<Vec<XmlSms>, &'static str> {
-    if bytes.len() > MAX_BYTES {
-        return Err("Backup exceeds 8 MiB");
-    }
-    let mut xml = SmsXml::new(bytes, 10_000);
-    xml.batch(usize::MAX)
-}
-
-// Restore files live in private staging. Keep the bounded in-memory viewer and
-// the streaming restore on the same parser, including MMS and RCS exclusions.
 #[derive(uniffi::Object)]
 pub struct BackupReader(Mutex<SmsXml<BufReader<File>>>);
 
 #[uniffi::export]
 pub fn open_sms_xml_file(path: String) -> Option<Arc<BackupReader>> {
     let file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() > 128 * 1024 * 1024 {
+    if file.metadata().ok()?.len() > MAX_BYTES {
         return None;
     }
     Some(Arc::new(BackupReader(Mutex::new(SmsXml::new(
         BufReader::new(file),
-        250_000,
+        MAX_RECORDS,
     )))))
 }
 
@@ -267,6 +237,11 @@ fn timestamp(raw: &str) -> Result<i64, &'static str> {
 }
 
 #[cfg(test)]
+pub(super) fn read_xml(bytes: &[u8]) -> Result<Vec<XmlSms>, &'static str> {
+    SmsXml::new(bytes, MAX_RECORDS).batch(usize::MAX)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -286,22 +261,25 @@ mod tests {
                 {SMS}
             </smses>"#
         );
-        let rows = read_backup(xml.as_bytes()).unwrap();
+        let rows = read_xml(xml.as_bytes()).unwrap();
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [1, 5, 6]);
         assert_eq!(rows[0].address, "+15550100");
-        assert_eq!(rows[0].time, 1_700_000_000_123);
+        assert_eq!(rows[0].received_at, 1_700_000_000_123);
         assert_eq!(rows[0].body, "Tea & coffee? ☕");
-        assert!(rows[0].unread && !rows[0].outgoing);
-        assert!(rows[1].outgoing && !rows[1].unread);
+        assert!(!rows[0].read && !rows[0].outgoing);
+        assert!(rows[1].outgoing && rows[1].read);
         assert_eq!(rows[2].body, rows[0].body);
     }
 
     #[test]
     fn keeps_the_original_sender_and_uses_its_header_for_imported_sms() {
         let xml = format!("<smses>{}</smses>", SMS.replace("+15550100", "JD-SHOPID-P"));
-        let rows = read_backup(xml.as_bytes()).unwrap();
+        let rows = read_xml(xml.as_bytes()).unwrap();
         assert_eq!(rows[0].address, "JD-SHOPID-P");
-        assert_eq!(rows[0].category, crate::Category::Promotions);
+        assert_eq!(
+            crate::classification::header_category(&rows[0].address),
+            Some(crate::Category::Promotions)
+        );
     }
 
     #[test]
@@ -326,7 +304,7 @@ mod tests {
             "Line one\t&amp;\nline two&#10;line three",
         );
         let xml = format!("<smses>{sms}</smses>");
-        let rows = read_backup(xml.as_bytes()).unwrap();
+        let rows = read_xml(xml.as_bytes()).unwrap();
         assert_eq!(rows[0].body, "Line one\t&\nline two\nline three");
     }
 
@@ -352,14 +330,14 @@ mod tests {
             format!("<smses>{}</smses>", SMS.replace("Tea", "&#1;")),
             format!("<smses><mms>{SMS}</mms></smses>"),
         ] {
-            assert!(read_backup(xml.as_bytes()).is_err(), "{xml}");
+            assert!(read_xml(xml.as_bytes()).is_err(), "{xml}");
         }
     }
 
     #[test]
     fn restore_streams_large_inboxes_and_checks_the_final_record() {
         let xml = format!("<smses backup_date='100'>{}</smses>", SMS.repeat(10_001));
-        let mut input = SmsXml::new(xml.as_bytes(), 250_000);
+        let mut input = SmsXml::new(xml.as_bytes(), MAX_RECORDS);
         let mut count = 0;
         loop {
             let batch = input.batch(128).unwrap();
@@ -373,21 +351,22 @@ mod tests {
         assert_eq!(count, 10_001);
         assert_eq!(input.created, 100);
         let bad = format!("<smses>{SMS}<sms type='1'/></smses>");
-        let mut input = SmsXml::new(bad.as_bytes(), 250_000);
+        let mut input = SmsXml::new(bad.as_bytes(), MAX_RECORDS);
         assert_eq!(input.batch(1).unwrap().len(), 1);
         assert!(input.batch(1).is_err());
     }
 
     #[test]
     fn bounds_bytes_records_and_retained_fields() {
-        let mut bytes = format!("<smses>{SMS}</smses>").into_bytes();
-        bytes.resize(MAX_BYTES, b' ');
-        assert!(read_backup(&bytes).is_ok());
-        bytes.push(b' ');
-        assert!(read_backup(&bytes).is_err());
-        let records = format!("<smses>{SMS}{}</smses>", "<mms/>".repeat(10_000));
-        assert!(read_backup(records.as_bytes()).is_err());
+        let path = std::env::temp_dir().join(format!("textman-size-{}.xml", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        file.set_len(MAX_BYTES + 1).unwrap();
+        let oversized = open_sms_xml_file(path.to_string_lossy().into_owned());
+        std::fs::remove_file(path).unwrap();
+        assert!(oversized.is_none());
+        let records = format!("<smses>{SMS}<mms/></smses>");
+        assert!(SmsXml::new(records.as_bytes(), 1).batch(2).is_err());
         let long = SMS.replace("Tea", &"a".repeat(16_385));
-        assert!(read_backup(format!("<smses>{long}</smses>").as_bytes()).is_err());
+        assert!(read_xml(format!("<smses>{long}</smses>").as_bytes()).is_err());
     }
 }

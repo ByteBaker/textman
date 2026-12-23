@@ -99,7 +99,6 @@ class SmsBackupTest {
                 assertTrue(xml.startsWith("<?xml"))
                 assertTrue(xml.contains("<smses count=\"2\""))
                 assertTrue(xml.contains("date_sent=\"530\""))
-                requireNotNull(uniffi.organizer.openBackup(xml.toByteArray())).close()
             }
             assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
             assertEquals(0, send.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -112,10 +111,14 @@ class SmsBackupTest {
             provider.delete(Sms.CONTENT_URI, "_id = 1", null)
             ui.onNodeWithText("Restore last backup").performClick()
             visible("Restore to this phone?")
+            ui.onNodeWithText("1 received · 1 sent").assertIsDisplayed()
+            ui.onNodeWithText("1 already on this phone").assertIsDisplayed()
+            ui.onNodeWithText("1 to restore").assertIsDisplayed()
             ui.onNodeWithText("Restore").assertIsNotEnabled()
             ui.onNodeWithText("Cancel").performClick()
             assertEquals(1, PhoneSmsStore(app).read().size)
-            ui.onNodeWithText("Restore from file").performClick()
+            ui.onNodeWithText("Open SMS backup (XML)").assertDoesNotExist()
+            ui.onNodeWithText("Restore from XML file").performClick()
             ui.runOnIdle {
                 val activity = shadowOf(ui.activity)
                 val picker = activity.nextStartedActivityForResult.intent
@@ -228,10 +231,7 @@ class SmsBackupTest {
         val info = requireNotNull(store.latest())
         assertEquals(500L, info.created)
         assertFalse(old.exists())
-        store.preview().use {
-            assertEquals(info, it.info)
-            assertTrue(it.file.readText().contains("&lt;&amp;"))
-        }
+        assertTrue(File(app.noBackupFilesDir, "messages.xml").readText().contains("&lt;&amp;"))
     }
 
     @Test fun restorePreservesRepeatedTextsAndExistingFlagsAcrossRetryAndRejectsDamagedFiles() {
@@ -257,6 +257,10 @@ class SmsBackupTest {
             resolver.registerInputStream(uri, ByteArrayInputStream(original))
             val preview = runBlocking { store.preview(uri) }
             preview.use {
+                assertEquals(2, preview.existing)
+                assertEquals(3, preview.missing)
+                assertEquals(1L, preview.firstDate)
+                assertEquals(300L, preview.lastDate)
                 resolver.registerInputStream(uri, ByteArrayInputStream(byteArrayOf()))
                 assertThrows(IllegalStateException::class.java) { runBlocking { store.restore(preview) } }
                 assertEquals(2, PhoneSmsStore(app).read().size)
@@ -289,18 +293,21 @@ class SmsBackupTest {
         }
     }
 
-    @Test fun xmlRestoreStreamsPastTheViewerLimitAndRejectsChangedContents() = runBlocking {
+    @Test fun xmlRestoreCountsRepeatedMessagesAndRejectsChangedContents() = runBlocking {
         val app = ui.activity.application
         val store = SmsBackup(app)
         val uri = Uri.parse("content://files/archive.xml")
         val row = """<sms address="Shop" type="1" date="1" read="1" body="Tea"/>"""
         val xml = "<smses>" + row.repeat(10_001) + "</smses>"
         shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(xml.toByteArray()))
-        store.preview(uri).use { assertEquals(10_001, it.info.count) }
         shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
         SyntheticSmsProvider(writable = true).use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             provider.add(1, "Shop", "Tea", 1, 1, 1)
+            store.preview(uri).use {
+                assertEquals(10_001, it.info.count)
+                assertEquals(10_000, it.missing)
+            }
             store.create()
             val file = File(app.noBackupFilesDir, "messages.xml")
             file.writeText(file.readText().replace("Tea", "Pie"))
@@ -337,7 +344,7 @@ class SmsBackupTest {
             fun selectFile(contents: String) {
                 resolver.registerInputStream(uri, ByteArrayInputStream(contents.toByteArray()))
                 // Restoring triggers a provider refresh. The result text can precede the next enabled picker.
-                val pickerButton = hasText("Restore from file") and isEnabled()
+                val pickerButton = hasText("Restore from XML file") and isEnabled()
                 ui.waitUntil(10_000) { ui.onAllNodes(pickerButton).fetchSemanticsNodes().isNotEmpty() }
                 ui.onNode(pickerButton).performClick()
                 ui.runOnIdle {
@@ -352,7 +359,10 @@ class SmsBackupTest {
             visible("Couldn’t open the backup.")
             assertEquals(1, PhoneSmsStore(app).read().size)
             selectFile(xml)
-            visible("3 messages from XML")
+            visible("3 messages")
+            ui.onNodeWithText("2 received · 1 sent").assertIsDisplayed()
+            ui.onNodeWithText("1 already on this phone").assertIsDisplayed()
+            ui.onNodeWithText("2 to restore").assertIsDisplayed()
             assertEquals(1, PhoneSmsStore(app).read().size)
             ui.onNodeWithText("Restore").performClick()
             visible("2 restored · 1 already present · 0 remaining")
@@ -367,9 +377,10 @@ class SmsBackupTest {
                 assertEquals(listOf(1, 530, 1), (0..2).map(it::getInt))
             }
             selectFile(xml)
-            visible("3 messages from XML")
-            ui.onNodeWithText("Restore").performClick()
-            visible("0 restored · 3 already present · 0 remaining")
+            visible("Already up to date")
+            ui.onNodeWithText("3 already on this phone").assertIsDisplayed()
+            ui.onNodeWithText("Restore").assertDoesNotExist()
+            ui.onNodeWithText("Done").performClick()
             assertEquals(3, PhoneSmsStore(app).read().size)
         }
     }
@@ -502,10 +513,21 @@ class SmsBackupTest {
             save()
             visible("· 2 messages")
 
+            val retention = ui.onNodeWithText("Keep latest backup only").performScrollTo().assertIsOff()
+            val restore = ui.onNodeWithText("Restore messages")
+            val position = restore.getUnclippedBoundsInRoot()
+            retention.performClick()
+            ui.waitUntil(5_000) { SmsBackup(app).keepLatestOnly }
+            retention.assertIsOn()
+            assertEquals(position, restore.getUnclippedBoundsInRoot())
+            ui.onNodeWithText("Backup saved").assertExists()
+            ui.onNodeWithText("Back up now").assertIsEnabled()
             provider.delete(Sms.CONTENT_URI, "_id = 1", null)
             ui.onNodeWithText("Backup history").performScrollTo().performClick()
             ui.onNodeWithText("· 1 message", substring = true).performClick()
             visible("Restore to this phone?")
+            ui.onNodeWithText("1 to restore").assertIsDisplayed()
+            ui.onNodeWithText("0 already on this phone").assertIsDisplayed()
             assertEquals(listOf("New message"), PhoneSmsStore(app).read().map { it.body })
             ui.onNodeWithText("Restore").performClick()
             visible("1 restored · 0 already present · 0 remaining")

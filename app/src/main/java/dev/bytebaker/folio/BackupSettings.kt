@@ -32,7 +32,39 @@ private fun BackupInfo.label(): String {
 }
 
 @Composable
-internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore, openFile: () -> Unit, onClose: () -> Unit) {
+private fun BackupRetention(store: SmsBackup, latestOnly: MutableState<Boolean>, hasHistory: Boolean, enabled: Boolean) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text("Keep latest backup only") },
+        supportingContent = if (hasHistory) {
+            { Text("When on, the next successful backup replaces older copies.") }
+        } else null,
+        trailingContent = { Switch(checked = latestOnly.value, onCheckedChange = null) },
+        modifier = Modifier.toggleable(latestOnly.value, enabled = enabled && !saving, role = Role.Switch) { keepLatest ->
+            latestOnly.value = keepLatest
+            saving = true
+            failed = false
+            scope.launch {
+                try {
+                    check(store.setKeepLatestOnly(keepLatest))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    latestOnly.value = store.keepLatestOnly
+                    failed = true
+                } finally {
+                    saving = false
+                }
+            }
+        },
+    )
+    if (failed) Text("Couldn’t change backup retention.", color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
     val context = LocalContext.current
     val app = context.applicationContext
     val activity = LocalActivity.current
@@ -44,7 +76,7 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore, open
     var catalog by remember { mutableStateOf(BackupCatalog(null, emptyList())) }
     val revision by backupRevision.collectAsState()
     var cadence by remember(schedule) { mutableStateOf(schedule.cadence) }
-    var latestOnly by remember(store) { mutableStateOf(store.keepLatestOnly) }
+    val latestOnly = remember(store) { mutableStateOf(store.keepLatestOnly) }
     var choosingCadence by remember { mutableStateOf(false) }
     var showingHistory by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<RestorePreview?>(null) }
@@ -136,39 +168,22 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore, open
         }
         ListItem(headlineContent = { Text("Automatic backup") }, supportingContent = { Text(cadence.label) },
             modifier = Modifier.clickable(enabled = !busy, role = Role.Button) { choosingCadence = true })
-        ListItem(headlineContent = { Text("Keep latest backup only") },
-            supportingContent = if (latestOnly && catalog.older.isNotEmpty()) {
-                { Text("Older backups are removed after the next successful backup.") }
-            } else null,
-            trailingContent = { Switch(checked = latestOnly, onCheckedChange = null) },
-            modifier = Modifier.toggleable(latestOnly, enabled = !busy, role = Role.Switch) { keepLatest ->
-                runTask("Couldn’t change backup retention.") {
-                    check(store.setKeepLatestOnly(keepLatest))
-                    latestOnly = keepLatest
-                }
-            })
+        BackupRetention(store, latestOnly, catalog.older.isNotEmpty(), enabled = !busy)
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("Restore messages", style = MaterialTheme.typography.titleMedium)
-        when {
-            model.source == InboxSource.BACKUP -> TextButton(enabled = !busy, onClick = {
-                model.closeBackup()
-                onClose()
-            }) { Text("Close backup") }
-            !phone -> Text("Allow SMS access from the inbox to back up or restore messages.")
-            else -> {
-                if (backup != null) OutlinedButton(enabled = ready && !busy, onClick = { review() }) {
-                    Text("Restore last backup")
-                }
-                if (catalog.older.isNotEmpty()) {
-                    TextButton(enabled = ready && !busy, onClick = { showingHistory = true }) { Text("Backup history") }
-                }
-                TextButton(enabled = ready && !busy, onClick = { picker.launch(arrayOf("application/xml", "text/xml")) }) {
-                    Text("Restore from file")
-                }
+        if (!phone) {
+            Text("Allow SMS access from the inbox to back up or restore messages.")
+        } else {
+            if (backup != null) OutlinedButton(enabled = ready && !busy, onClick = { review() }) {
+                Text("Restore last backup")
+            }
+            if (catalog.older.isNotEmpty()) {
+                TextButton(enabled = ready && !busy, onClick = { showingHistory = true }) { Text("Backup history") }
+            }
+            TextButton(enabled = ready && !busy, onClick = { picker.launch(arrayOf("application/xml", "text/xml")) }) {
+                Text("Restore from XML file")
             }
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        TextButton(enabled = !busy, onClick = openFile) { Text("Open SMS backup (XML)") }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("TextMan settings", style = MaterialTheme.typography.titleMedium)
         if (NotificationPrivacy(app).senders.isNotEmpty()) {
@@ -208,7 +223,7 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore, open
                         appearance.applyWindow(activity)
                     }
                     cadence = schedule.cadence
-                    latestOnly = store.keepLatestOnly
+                    latestOnly.value = store.keepLatestOnly
                     settingsMessage = "Settings imported"
                 }
             }) { Text("Import") } },
@@ -257,20 +272,33 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore, open
         dismissButton = { TextButton(onClick = { share = false }) { Text("Cancel") } },
     )
     pending?.let { preview ->
+        val complete = preview.missing == 0
         AlertDialog(
             onDismissRequest = { if (!busy) pending = null },
-            title = { Text("Restore to this phone?") },
+            title = { Text(if (complete) "Already up to date" else "Restore to this phone?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("${preview.info.messageCount()} from XML")
-                    Text("TextMan will add missing SMS to the phone inbox. Existing messages will stay in place.")
-                    if (!canWrite) {
-                        Text("To restore messages, choose TextMan as your default SMS app. It will receive new SMS.")
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(preview.info.messageCount(), style = MaterialTheme.typography.titleMedium)
+                    Text("${preview.info.count - preview.sent} received · ${preview.sent} sent")
+                    if (preview.firstDate > 0) {
+                        val dates = DateFormat.getDateInstance(DateFormat.MEDIUM)
+                        val first = dates.format(Date(preview.firstDate))
+                        val last = dates.format(Date(preview.lastDate))
+                        Text(if (first == last) first else "$first – $last")
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    Text("${preview.existing} already on this phone")
+                    if (!complete) Text("${preview.missing} to restore", color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleMedium)
+                    if (!complete && !canWrite) {
+                        Text("Choose TextMan as your default SMS app to restore messages.")
                         RequestSmsRoleButton { canWrite = it }
                     }
                 }
             },
-            confirmButton = { TextButton(enabled = ready && canWrite && !busy, onClick = {
+            confirmButton = { if (complete) {
+                TextButton(onClick = { pending = null }) { Text("Done") }
+            } else TextButton(enabled = ready && canWrite && !busy, onClick = {
                 runTask("Restore interrupted. Retry to add any remaining messages.") {
                     try {
                         val result = model.reconcilePhoneWrites(model.phoneReviewEpoch) { store.restore(preview) }
@@ -281,7 +309,7 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore, open
                     }
                 }
             }) { Text(if (busy) "Restoring…" else "Restore") } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { pending = null }) { Text("Cancel") } },
+            dismissButton = { if (!complete) TextButton(enabled = !busy, onClick = { pending = null }) { Text("Cancel") } },
         )
     }
 }

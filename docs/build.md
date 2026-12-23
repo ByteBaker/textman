@@ -40,7 +40,7 @@ cargo test --locked
 | Inbox | On Android 9 and a current device, swipe through all folders with Battery Saver on. Tabs follow the drag and lists keep their scroll positions. |
 | Carrier | On a test phone, send from each SIM. Each recipient gets one copy. Verify multipart delivery reports and scheduled sends after restart. |
 | Privacy and cleanup | Hidden previews conceal the message. Both Archive locks work. Cleanup excludes starred and archived texts. |
-| Restore | Import both XML files on a second phone. Settings return and a second restore adds no duplicate texts. |
+| Restore | Import both XML files on a second phone. Settings return. The number of SMS added matches the preview. A second restore shows **Already up to date**. |
 
 Use fictional data for screenshots. For the 720 × 1600 Moto frame, capture at 360 × 720 dp at xhdpi and preserve the aspect ratio.
 

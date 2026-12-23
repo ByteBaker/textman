@@ -1,6 +1,5 @@
 use crate::{
-    Changes, Inbox, Mailbox, Message, Source, classification::registered_header,
-    otp::CleanupCandidate,
+    Changes, Inbox, Mailbox, Message, classification::registered_header, otp::CleanupCandidate,
 };
 
 /// Require an alphabetic sender ID. Numeric short codes and ambiguous addresses stay out.
@@ -27,9 +26,6 @@ impl Changes {
 #[uniffi::export]
 impl Inbox {
     pub fn business_cleanup_candidates(&self) -> Vec<CleanupCandidate> {
-        if self.source != Source::Phone {
-            return Vec::new();
-        }
         let changes = self.changes.lock().unwrap().clone();
         let mut rows = self
             .threads

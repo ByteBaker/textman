@@ -20,8 +20,6 @@ import dev.bytebaker.folio.transport.PrivateMessageNotifications
 import dev.bytebaker.folio.transport.SmsArrival
 import dev.bytebaker.folio.transport.notificationKey
 import dev.bytebaker.folio.transport.readNotifiedSms
-import java.io.ByteArrayOutputStream
-import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
@@ -33,7 +31,6 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.callbackFlow
@@ -52,7 +49,6 @@ import uniffi.organizer.savedSenderRuleAddresses
 import uniffi.organizer.PhoneSms
 import uniffi.organizer.Row
 import uniffi.organizer.SearchResults
-import uniffi.organizer.openBackup
 import uniffi.organizer.openGroupedPhoneInbox
 
 data class Filters(
@@ -63,7 +59,7 @@ data class Filters(
     val mailbox: Mailbox? = null,
 )
 
-enum class InboxSource { SETUP, PHONE, BACKUP }
+enum class InboxSource { SETUP, PHONE }
 enum class PhoneIssue { PERMISSION, UNAVAILABLE }
 internal class SmsDeleteRequest(val messages: List<PhoneSms>, val revision: Long, val epoch: Long, val folder: Category? = null)
 private val indexWorker = Dispatchers.IO.limitedParallelism(1)
@@ -93,7 +89,6 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
     private var phoneSignature: PhoneSmsStore.Signature? = null
     private var phoneGrouping: ByteArray? = null
     private var lookup: Job? = null
-    private var fileJob: Job? = null
     private var watch: Job? = null
     private var pausedReview: Long? = null
     private val updatingAfterWrite get() = loadingHistory && inbox != null && source == InboxSource.PHONE
@@ -132,7 +127,6 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var loadingHistory by mutableStateOf(source == InboxSource.PHONE)
         private set
-    var invalidFile by mutableStateOf(false)
     var phoneIssue by mutableStateOf(if (source == InboxSource.SETUP) PhoneIssue.PERMISSION else null)
         private set
     internal var smsDeleteRequest by mutableStateOf<SmsDeleteRequest?>(null)
@@ -196,16 +190,11 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
     fun onStart(afterFirstDraw: ((() -> Unit) -> Unit)? = null) {
         active = true
         val generation = ++resumeGeneration
-        if (source == InboxSource.BACKUP) return
-        if (fileJob?.isActive == true) {
-            if (source == InboxSource.PHONE && !canReadPhone()) leavePhone(PhoneIssue.PERMISSION)
-            return
-        }
         if (source == InboxSource.PHONE && inbox != null && afterFirstDraw != null && canReadPhone()) {
             // Cached rows can draw now. The subsequent full read also catches silent edits while stopped.
             afterFirstDraw {
                 if (active && generation == resumeGeneration && source == InboxSource.PHONE &&
-                    fileJob?.isActive != true && watch?.isActive != true) watchPhone()
+                    watch?.isActive != true) watchPhone()
             }
         } else {
             openPhone()
@@ -225,7 +214,6 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun openPhone() {
-        fileJob?.cancel()
         if (!canReadPhone()) {
             leavePhone(PhoneIssue.PERMISSION)
             return
@@ -244,11 +232,8 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         if (active) watchPhone()
     }
 
-    fun closeBackup() = openPhone()
-
     fun followSentMessage(address: String, started: Long, bodySha256: String, providerId: Long?) {
-        if (source == InboxSource.BACKUP || fileJob?.isActive == true || !canReadPhone() ||
-            !MessagingActions.canReply(address)) return
+        if (!canReadPhone() || !MessagingActions.canReply(address)) return
         val now = System.currentTimeMillis()
         if (started <= 0L || started > now + 2000L || bodySha256.length != 64) return
         pendingNotice = null
@@ -538,63 +523,6 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         inboxRevision++
         // Finish queued native lookups before releasing their snapshot.
         if (old != null) releaseWorker.execute(old::close)
-    }
-
-    fun load(uri: Uri, onOpened: () -> Unit = {}) {
-        clearSentTarget()
-        phoneReviewEpoch++
-        watch?.cancel()
-        lookup?.cancel()
-        folders.invalidate()
-        fileJob?.cancel()
-        loading = true
-        fileJob = viewModelScope.launch(Dispatchers.IO) {
-            val next = readFile(uri)
-            var installed = false
-            try {
-                withContext(Dispatchers.Main.immediate) {
-                    if (next == null) {
-                        invalidFile = true
-                        if (source == InboxSource.PHONE && active) watchPhone() else if (inbox != null) filter(filters)
-                    } else {
-                        replaceInbox(next)
-                        installed = true
-                        source = InboxSource.BACKUP
-                        phoneIssue = null
-                        loadingHistory = false
-                        openAddress = null
-                        conversation = null
-                        filter(Filters())
-                        onOpened()
-                    }
-                    loading = false
-                }
-            } finally {
-                if (!installed) next?.close()
-            }
-        }
-    }
-
-    private suspend fun readFile(uri: Uri): Inbox? {
-        try {
-            val resolver = getApplication<Application>().contentResolver
-            val bytes = ByteArrayOutputStream()
-            resolver.openInputStream(uri)?.use { stream ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val count = stream.read(buffer)
-                    if (count < 0) break
-                    if (bytes.size() + count > 8 * 1024 * 1024) return null
-                    bytes.write(buffer, 0, count)
-                }
-            } ?: return null
-            return openBackup(bytes.toByteArray())
-        } catch (_: IOException) {
-            return null
-        } catch (_: SecurityException) {
-            return null
-        }
     }
 
     fun filter(next: Filters) {

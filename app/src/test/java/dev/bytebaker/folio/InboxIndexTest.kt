@@ -91,7 +91,7 @@ class InboxIndexTest {
                 syncAndCompare(snapshot, merged, grouping = oldFingerprint)
                 val saved = merged.phoneChanges()!!
                 assertNull(index.read(saved, grouping.fingerprint)!!.rows)
-                merged.refreshGroupedPhone(messages, grouping.aliases(messages))!!.use { separate ->
+                merged.refreshGroupedPhone(messages, grouping.aliases(messages)).use { separate ->
                     syncAndCompare(snapshot, separate, grouping = grouping.fingerprint)
                     val rows = index.read(saved, grouping.fingerprint)!!.rows!![Category.PERSONAL]!!
                     assertEquals(listOf(second, local), rows.map { it.address })
@@ -140,7 +140,7 @@ class InboxIndexTest {
                 provider.add(2, "D", "Replacement", 2, Sms.MESSAGE_TYPE_INBOX, 0)
                 provider.add(4, "C", "Reply", 4, Sms.MESSAGE_TYPE_SENT, 1)
                 val next = store.snapshot(first.signature, true, CancellationSignal())
-                data.refreshPhone(next.messages!!)!!.use { refreshed ->
+                data.refreshPhone(next.messages!!).use { refreshed ->
                     syncAndCompare(next, refreshed)
                     // A late local edit for the old revision cannot roll back the new mirror.
                     index.sync(first.signature, "", data.phoneClassifications(), data.phoneIndex(), null)
