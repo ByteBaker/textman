@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +16,15 @@ import kotlinx.coroutines.launch
 
 internal enum class BackupCadence(val days: Long, val label: String) {
     OFF(0L, "Off"), DAILY(1L, "Daily"), WEEKLY(7L, "Weekly"),
+}
+
+// Android changes the in-memory value even if the disk commit fails. A worker
+// must never run with a deletion policy that Settings reported as unsaved.
+internal fun <T> SharedPreferences.savePolicy(previous: T, next: T,
+    write: SharedPreferences.Editor.(T) -> Unit): Boolean {
+    if (edit().apply { write(next) }.commit()) return true
+    edit().apply { write(previous) }.commit()
+    return false
 }
 
 internal class BackupSchedule(private val app: Context) {
@@ -29,7 +39,7 @@ internal class BackupSchedule(private val app: Context) {
     fun setCadence(value: BackupCadence): Boolean = synchronized(prefs) {
         val previous = cadence
         if (value != BackupCadence.OFF && !schedule(value)) return@synchronized false
-        val saved = prefs.edit().putLong("every_days", value.days).commit()
+        val saved = prefs.savePolicy(previous, value) { putLong("every_days", it.days) }
         if (saved && value == BackupCadence.OFF) scheduler.cancel(JOB_ID)
         if (!saved) {
             if (previous == BackupCadence.OFF) scheduler.cancel(JOB_ID) else schedule(previous)

@@ -41,7 +41,9 @@ internal class OtpCleanupSchedule(private val app: Context) {
         val previous = expiry
         val startsAt = if (value != OtpRetention.OFF && newOnly) previous.startsAt.takeIf { it > 0 } ?: now else 0
         if (value != OtpRetention.OFF && !schedule(value)) return@synchronized false
-        val stored = prefs.edit().putLong("hours", value.hours).putLong("starts_at", startsAt).remove("days").commit()
+        val stored = prefs.savePolicy(previous, OtpExpiry(value, startsAt)) {
+            putLong("hours", it.retention.hours).putLong("starts_at", it.startsAt).remove("days")
+        }
         if (value == OtpRetention.OFF && stored) scheduler.cancel(JOB_ID)
         if (!stored) {
             if (previous.retention == OtpRetention.OFF) scheduler.cancel(JOB_ID) else schedule(previous.retention)

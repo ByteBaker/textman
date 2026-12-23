@@ -6,6 +6,8 @@ import android.app.job.JobScheduler
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Telephony.Sms
@@ -263,6 +265,40 @@ class SmsBackupTest {
         }
     }
 
+    @Test fun failedPreferenceWritesCannotTurnOnPruningOrChangeBackgroundJobs() = runBlocking {
+        val app = ui.activity.application
+        assertTrue(SmsBackup(app).setKeepLatestOnly(false))
+        assertTrue(BackupSchedule(app).setCadence(BackupCadence.WEEKLY))
+        assertTrue(OtpCleanupSchedule(app).setRetention(OtpRetention.WEEK, newOnly = true, now = 100))
+        val failed = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val prefs = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by prefs {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = prefs.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun commit(): Boolean {
+                                editor.apply()
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertFalse(SmsBackup(failed).setKeepLatestOnly(true))
+        assertFalse(BackupSchedule(failed).setCadence(BackupCadence.DAILY))
+        assertFalse(OtpCleanupSchedule(failed).setRetention(OtpRetention.HOUR))
+        assertFalse(SmsBackup(app).keepLatestOnly)
+        assertEquals(BackupCadence.WEEKLY, BackupSchedule(app).cadence)
+        assertEquals(OtpExpiry(OtpRetention.WEEK, 100), OtpCleanupSchedule(app).expiry)
+        val backup = app.getSystemService(JobScheduler::class.java).allPendingJobs.single {
+            it.service.className == SmsBackupJob::class.java.name
+        }
+        assertEquals(TimeUnit.DAYS.toMillis(7), backup.intervalMillis)
+    }
+
     @Test fun automaticCadenceAndRetentionPreserveTheLastGoodBackupOnFailure() = runBlocking {
         val app = ui.activity.application
         val jobs = app.getSystemService(JobScheduler::class.java)
@@ -292,6 +328,15 @@ class SmsBackupTest {
             assertEquals(BackupCadence.WEEKLY, BackupSchedule(app).cadence)
             assertEquals(TimeUnit.DAYS.toMillis(7), backupJobs().single().intervalMillis)
             provider.add(2, "Home", "Second", 200, Sms.MESSAGE_TYPE_INBOX, 1)
+            val latest = store.create()
+            assertEquals(BackupCatalog(latest, listOf(first)), store.catalog())
+
+            // An invalid UTF-8 byte in the newest file must not hide the good historical copy.
+            val file = File(app.noBackupFilesDir, "messages.folio")
+            val damaged = file.readBytes()
+            damaged[damaged.toString(Charsets.ISO_8859_1).indexOf("Second")] = 0xff.toByte()
+            file.writeBytes(damaged)
+            assertEquals(BackupCatalog(null, listOf(first)), store.catalog())
             val second = store.create()
             assertEquals(BackupCatalog(second, listOf(first)), store.catalog())
 

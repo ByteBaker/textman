@@ -16,6 +16,7 @@ import java.io.EOFException
 import java.io.File
 import java.io.InputStream
 import java.io.UTFDataFormatException
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
@@ -173,7 +174,7 @@ internal class SmsBackup(context: Context) {
     }
 
     suspend fun setKeepLatestOnly(enabled: Boolean): Boolean = serialized {
-        prefs.edit().putBoolean("latest_only", enabled).commit()
+        prefs.savePolicy(keepLatestOnly, enabled) { putBoolean("latest_only", it) }
     }
 
     suspend fun catalog(): BackupCatalog = serialized {
@@ -215,6 +216,8 @@ internal class SmsBackup(context: Context) {
     } catch (_: EOFException) {
         null
     } catch (_: UTFDataFormatException) {
+        null
+    } catch (_: CharacterCodingException) {
         null
     }
 

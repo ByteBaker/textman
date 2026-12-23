@@ -115,13 +115,17 @@ use Robolectric, the host Rust library, synthetic providers and file picker
 results. Each suite should pass, lint should report zero errors and the build
 should produce the three APKs under `app/build/outputs/apk/`.
 
-The UI tests render source screens in `app/build/reports/folio-screens/`
-using a 390 dp test phone and synthetic messages. A separate dark-mode check
-uses a 320 dp phone with 150% text. The folder strip should scroll and
-conversation controls should remain reachable. Long-press a test message to
-expose its star action. The [store graphics](store/) pair these captures with
-headlines in 1080 × 1920 JPEGs. The fixtures live in `ModernAppearanceTest`,
-`OtpReviewScreenTest`, `InboxTest` and `SmsBackupTest`.
+The UI tests render app-window captures in `app/build/reports/folio-screens/`
+with synthetic messages. A separate dark-mode check uses a 320 dp phone with
+150% text. The folder strip should scroll and conversation actions should
+remain reachable. In landscape the setup preview scrolls with its controls.
+
+The eight [store graphics](store/) use full-screen captures from a Moto G45
+on Android 15. A separate local test build loaded fictional messages from
+memory and requested no SMS or contacts permissions. Capture the whole screen
+with Android's status and navigation bars visible, check for private overlays,
+then place the screen inside a 1080 × 1920 JPEG. The test data stays out of the
+shipped app.
 
 Gradle runs [build-native.sh](../scripts/build-native.sh) before Android
 compilation. It builds the host Rust library, generates matching Kotlin
