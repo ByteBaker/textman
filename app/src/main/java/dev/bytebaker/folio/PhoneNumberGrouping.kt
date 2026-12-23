@@ -9,14 +9,18 @@ internal fun phoneKey(address: String, country: String): String? {
     return e164(number, country) ?: number
 }
 
-/** The number identifies a thread. Its formatting may vary between provider rows. */
+internal fun senderAlias(address: String, country: String): String? =
+    phoneKey(address, country) ?: businessConversationId(address)
+
+/** Use the same sender identity for inbox rows and existing sender rules. */
 internal class PhoneNumberGrouping(private val country: String) {
+    // Bump when phone normalization or business aliases change so cached rows are rebuilt.
     val fingerprint: ByteArray = MessageDigest.getInstance("SHA-256")
-        .digest("phone-groups-v4:$country".toByteArray())
+        .digest("phone-groups-v5:$country".toByteArray())
 
     fun aliases(messages: List<PhoneSms>, ruleAddresses: List<String> = emptyList()): Map<String, String> = buildMap {
         for (address in (messages.asSequence().map { it.address } + ruleAddresses.asSequence()).distinct()) {
-            phoneKey(address, country)?.let { put(address, it) }
+            senderAlias(address, country)?.let { put(address, it) }
         }
     }
 

@@ -1104,6 +1104,30 @@ class InboxTest {
     }
 
     @Test
+    fun knownSenderHeadersOpenTogetherWithoutMixingOffers() {
+        ui.activity.getSharedPreferences("appearance", 0).edit().putString("interface_style", "MODERN").apply()
+        ui.activityRule.scenario.recreate()
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "AX-ICICIB-T", "Earlier payment", 1, Sms.MESSAGE_TYPE_INBOX, 0)
+        store.add(2, "VM-ICICIT-T", "Later payment", 2, Sms.MESSAGE_TYPE_INBOX, 0)
+        store.add(3, "AD-ICICIB-P", "An offer", 3, Sms.MESSAGE_TYPE_INBOX, 0)
+        grantPhoneAccess()
+        ui.onNodeWithText("Transactions").performClick()
+        shown("Later payment")
+        shown("ICICI Bank")
+        ui.onNodeWithText("Earlier payment").assertDoesNotExist()
+        ui.onNodeWithText("ICICI Bank").performClick()
+        shown("Earlier payment")
+        shown("Later payment")
+        ui.onNodeWithText("An offer").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back to inbox").performClick()
+        ui.onNodeWithText("Promotions").performClick()
+        shown("ICICI Bank")
+        shown("An offer")
+    }
+
+    @Test
     fun bankReceiptsAndOffersOpenInTheirOwnFolders() {
         openFixture()
         shown("Mira")

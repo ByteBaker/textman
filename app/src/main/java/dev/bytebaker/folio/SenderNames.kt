@@ -10,11 +10,18 @@ internal fun registeredSenderId(address: String): String? =
     registeredAddress.matchEntire(address.trim())?.groupValues?.get(1)
 
 // Cleanup groups related services. A logo belongs to the specific registered sender.
-private class Business(val name: String, @field:DrawableRes val logo: Int?, val group: String)
+private class Business(
+    val name: String,
+    @field:DrawableRes val logo: Int?,
+    val group: String,
+    val conversationId: String,
+)
 
 private val senders = buildMap {
+    // The first listed header identifies each business, including aliases with different logos.
+    val firstHeader = mutableMapOf<String, String>()
     fun brand(name: String, vararg ids: String, @DrawableRes logo: Int? = null, group: String = name) {
-        val business = Business(name, logo, group)
+        val business = Business(name, logo, group, firstHeader.getOrPut(name) { ids.first() })
         for (id in ids) put(id, business)
     }
     brand("Paytm", "PAYTMC", "PAYTMH", "IPAYTM", "iPaytm", "BPAYTM", "FPAYTM", "ONECOM", "VPAYTM",
@@ -197,6 +204,8 @@ internal fun businessSenderName(address: String): String? = businessSenderId(add
 }
 
 internal fun knownBusinessSenderName(address: String): String? = knownSender(address)?.name
+
+internal fun businessConversationId(address: String): String? = knownSender(address)?.conversationId
 
 private fun knownSender(address: String): Business? {
     val id = registeredSenderId(address)

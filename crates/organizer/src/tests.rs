@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn business_aliases_keep_their_individual_folders() {
+    let receipt = "AX-ICICIB-T";
+    let other = "ICICIT";
+    let aliases = HashMap::from([
+        (receipt.into(), "ICBANK".into()),
+        (other.into(), "ICBANK".into()),
+    ]);
+    let inbox = open_grouped_phone_inbox(
+        vec![
+            phone_sms(1, receipt, "Payment"),
+            phone_sms(2, other, "Hello"),
+        ],
+        String::new(),
+        vec![],
+        aliases,
+    );
+    for (category, id) in [(Category::Transactions, 1), (Category::Personal, 2)] {
+        let rows = inbox.rows(Some(category), false, false, String::new());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].match_id, id);
+    }
+    // Starred lists individual messages and can pass several aliases for one thread.
+    let selected = inbox.phone_messages_for_selection(
+        vec![receipt.into(), other.into()],
+        None,
+        None,
+        Some(vec![1, 2]),
+    );
+    assert_eq!(
+        selected.iter().map(|sms| sms.id).collect::<Vec<_>>(),
+        [1, 2]
+    );
+}
+
+#[test]
 fn combined_threads_keep_chronological_history_and_original_provider_addresses() {
     let first = "+12025550123";
     let second = "2025550123";

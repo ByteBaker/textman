@@ -1,6 +1,7 @@
 package dev.bytebaker.folio
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -32,6 +33,16 @@ class SenderNamesTest {
             "AZ-Indigo" to "Indigo",
         )) {
             assertEquals(address, name, businessSenderName(address))
+        }
+    }
+
+    @Test fun conversationAliasesRespectServiceAndHeaderBoundaries() {
+        assertEquals("AX-ICICIB-T".senderKey("IN"), "JD-ICICIT-S".senderKey("IN"))
+        assertEquals("AX-AKASA-T".senderKey("IN"), "VM-AKASAA-S".senderKey("IN"))
+        assertEquals("JD-JIOCPN-P".senderKey("IN"), "MYJIO".senderKey("IN"))
+        assertNotEquals("JD-JIOCPN-P".senderKey("IN"), "JM-JIOMRT-S".senderKey("IN"))
+        for (unknown in listOf("AX-Indigo-S", "VM-ICICIP-T", "620016", "Unlisted")) {
+            assertNull(unknown, businessConversationId(unknown))
         }
     }
 

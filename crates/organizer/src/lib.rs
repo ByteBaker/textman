@@ -399,8 +399,12 @@ impl Inbox {
             }
             let alias = aliases.get(&message.address);
             message.group = alias.cloned();
+            // Only phone numbers inherit the latest ordinary message's folder.
+            // Business aliases share a thread but each SMS keeps its own classification.
+            let unified =
+                alias.is_some_and(|key| key.bytes().all(|b| b == b'+' || b.is_ascii_digit()));
             // Promotions and OTPs have their own folder even for a shared phone number.
-            message.separate_folder = alias.is_some()
+            message.separate_folder = unified
                 && !message.outgoing
                 && (message.category == Category::Promotions
                     || (message.category == Category::Transactions
@@ -410,7 +414,7 @@ impl Inbox {
                 .entry(alias.unwrap_or(&message.address).clone())
                 .or_insert_with(|| Thread {
                     automatic: Category::Personal,
-                    unified: alias.is_some(),
+                    unified,
                     messages: Vec::new(),
                 })
                 .messages
@@ -637,11 +641,13 @@ impl Inbox {
         let ids = message_ids.map(|ids| ids.into_iter().collect::<HashSet<_>>());
         let changes = self.changes.lock().unwrap();
         let mut messages = Vec::new();
-        for address in addresses {
-            if self.sender_mailbox(&changes, &address) != mailbox {
+        let mut seen = HashSet::new();
+        for address in &addresses {
+            let key = self.aliases.get(address).unwrap_or(address);
+            if !seen.insert(key) || self.sender_mailbox(&changes, address) != mailbox {
                 continue;
             }
-            let Some(thread) = self.thread(&address) else {
+            let Some(thread) = self.threads.get(key) else {
                 continue;
             };
             let folder = thread.folder(&changes, mailbox);

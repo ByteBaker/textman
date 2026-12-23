@@ -36,6 +36,42 @@ class InboxIndexTest {
     }
 
     @Test
+    fun businessHeadersShareOneConversationPerFolderAndKeepOriginalAddresses() {
+        SyntheticSmsProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            val addresses = listOf("AX-ICICIB-T", "JD-ICICIT-S", "VM-SBIUPI-T", "AD-CBSSBI-T",
+                "AX-SFXDEL-S", "VM-SFXEXP-S", "VM-SFXREV-S", "AD-ICICIB-P", "VM-SBIGEN-T")
+            addresses.forEachIndexed { i, address ->
+                provider.add(i + 1L, address, "Message $i", i + 1L, Sms.MESSAGE_TYPE_INBOX, 0)
+            }
+            val snapshot = PhoneSmsStore(app).snapshot(null, true, CancellationSignal())
+            val messages = checkNotNull(snapshot.messages)
+            val grouping = PhoneNumberGrouping("IN")
+            val previous = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("phone-groups-v4:IN".toByteArray())
+            openPhoneInbox(messages, "").use { separate ->
+                syncAndCompare(snapshot, separate, grouping = previous)
+                assertNull(index.read(separate.phoneChanges()!!, grouping.fingerprint)!!.rows)
+            }
+            openGroupedPhoneInbox(messages, "", byteArrayOf(), grouping.aliases(messages)).use { data ->
+                val rows = data.rows(Category.TRANSACTIONS, false, false, "")
+                assertEquals(listOf(9L, 7L, 4L, 2L), rows.map { it.matchId })
+                assertEquals(listOf(1u, 3u, 2u, 2u), rows.map { it.unreadCount })
+                assertEquals(8L, data.rows(Category.PROMOTIONS, false, false, "").single().matchId)
+                syncAndCompare(snapshot, data, grouping = grouping.fingerprint)
+                val delivery = checkNotNull(data.open("AX-SFXDEL-S"))
+                assertEquals(addresses.subList(4, 7), delivery.messages.map { it.address })
+                val bank = checkNotNull(data.openConversation(addresses[0], 1L))
+                assertEquals(listOf(1L, 2L), bank.messages.map { it.id })
+                assertEquals(1u, data.rows(Category.PROMOTIONS, false, false, "").single().unreadCount)
+                val targets = data.phoneMessagesForSelection(listOf(addresses[1]), Category.TRANSACTIONS, null, null)
+                assertEquals(addresses.take(2), targets.map { it.address })
+                syncAndCompare(snapshot, data, localEdit = true, grouping = grouping.fingerprint)
+            }
+        }
+    }
+
+    @Test
     fun oldContactGroupsAreRebuiltAsOneThreadPerNumber() {
         SyntheticSmsProvider().use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)

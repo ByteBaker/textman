@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import uniffi.organizer.savedArchivedSenders
 import uniffi.organizer.savedBlockedSenders
 
-internal fun String.senderKey(country: String): String = phoneKey(this, country) ?: trim()
+internal fun String.senderKey(country: String): String = senderAlias(this, country) ?: trim()
 
 private fun Context.senderMatches(address: String, senders: List<String>): Boolean {
     if (senders.isEmpty()) return false
