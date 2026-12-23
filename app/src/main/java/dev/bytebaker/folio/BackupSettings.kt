@@ -7,13 +7,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -22,45 +28,120 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private fun BackupInfo.messageCount(): String = "$count " + if (count == 1) "message" else "messages"
 
-private fun BackupInfo.label(): String {
-    val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(created))
-    return "$time · ${messageCount()}"
+private fun BackupInfo.timestamp(): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(created))
+
+@Composable
+private fun BackupSummary(backup: BackupInfo?, phone: Boolean, ready: Boolean, busy: Boolean,
+    onBackup: () -> Unit, onShare: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(16.dp)) {
+            if (backup == null) {
+                Text("No backup yet", style = MaterialTheme.typography.titleLarge)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.CheckCircle, null, Modifier.size(18.dp), tint = colors.primary)
+                    Text("Last backup", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                }
+                Text(backup.messageCount(), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.headlineSmall)
+                Text(backup.timestamp(), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
+            if (phone || backup != null) {
+                Row(Modifier.padding(top = 12.dp).fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val action = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+                    val padding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                    if (phone) Button(onClick = onBackup, enabled = !busy && ready, modifier = action,
+                        shape = MaterialTheme.shapes.small, contentPadding = padding) {
+                        Text("Back up now", textAlign = TextAlign.Center)
+                    }
+                    if (backup != null) OutlinedButton(onClick = onShare, enabled = !busy, modifier = action,
+                        shape = MaterialTheme.shapes.small, contentPadding = padding) {
+                        Text("Share backup", textAlign = TextAlign.Center)
+                    }
+                }
+            }
+            Text("Uninstalling TextMan removes local backups.", Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable
-private fun BackupRetention(store: SmsBackup, latestOnly: MutableState<Boolean>, hasHistory: Boolean, enabled: Boolean) {
+private fun BackupHeading(title: String) {
+    Text(title, Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun BackupAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory: Boolean, enabled: Boolean) {
     val scope = rememberCoroutineScope()
-    var saving by remember { mutableStateOf(false) }
+    var cadence by remember { mutableStateOf(schedule.cadence) }
+    var latestOnly by remember { mutableStateOf(store.keepLatestOnly) }
+    val writes = remember { Mutex() }
+    var pending by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    ListItem(
-        headlineContent = { Text("Keep latest backup only") },
-        supportingContent = if (hasHistory) {
-            { Text("When on, the next successful backup replaces older copies.") }
-        } else null,
-        trailingContent = { Switch(checked = latestOnly.value, onCheckedChange = null) },
-        modifier = Modifier.toggleable(latestOnly.value, enabled = enabled && !saving, role = Role.Switch) { keepLatest ->
-            latestOnly.value = keepLatest
-            saving = true
-            failed = false
-            scope.launch {
+
+    fun save(write: suspend () -> Boolean) {
+        // Apply rapid taps in order without disabling the other preference.
+        if (pending == 0) failed = false
+        pending++
+        scope.launch {
+            writes.withLock {
                 try {
-                    check(store.setKeepLatestOnly(keepLatest))
+                    if (!withContext(Dispatchers.IO) { write() }) failed = true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    latestOnly.value = store.keepLatestOnly
                     failed = true
-                } finally {
-                    saving = false
+                }
+                pending--
+                if (failed && pending == 0) {
+                    cadence = schedule.cadence
+                    latestOnly = store.keepLatestOnly
                 }
             }
-        },
-    )
-    if (failed) Text("Couldn’t change backup retention.", color = MaterialTheme.colorScheme.error)
+        }
+    }
+
+    BackupHeading("Automatic backup")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        BackupCadence.entries.forEachIndexed { index, choice ->
+            SegmentedButton(selected = cadence == choice, enabled = enabled,
+                shape = SegmentedButtonDefaults.itemShape(index, BackupCadence.entries.size, MaterialTheme.shapes.small),
+                icon = {}, onClick = {
+                    if (choice != cadence) {
+                        cadence = choice
+                        save { schedule.setCadence(choice) }
+                    }
+                }) { Text(choice.label, textAlign = TextAlign.Center) }
+        }
+    }
+    SettingsToggle("Keep latest backup only", latestOnly, enabled = enabled, horizontalPadding = 0.dp) { keepLatest ->
+        latestOnly = keepLatest
+        save { store.setKeepLatestOnly(keepLatest) }
+    }
+    if (hasHistory) Text("When on, the next successful backup replaces older copies.",
+        Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (failed) Text("Couldn’t save backup preferences.", color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -75,9 +156,7 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf(BackupCatalog(null, emptyList())) }
     val revision by backupRevision.collectAsState()
-    var cadence by remember(schedule) { mutableStateOf(schedule.cadence) }
-    val latestOnly = remember(store) { mutableStateOf(store.keepLatestOnly) }
-    var choosingCadence by remember { mutableStateOf(false) }
+    var optionsRevision by remember { mutableIntStateOf(0) }
     var showingHistory by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<RestorePreview?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -146,58 +225,41 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
         reviewedShare = null
         if (reviewed != null) runTask("Couldn’t share this backup.") { context.startActivity(store.share(reviewed)) }
     }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Last backup", style = MaterialTheme.typography.titleMedium)
-        Text(backup?.label() ?: "No backup yet")
-        Text("Backups stay on this device. Uninstalling TextMan removes them.",
-            style = MaterialTheme.typography.bodyMedium)
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        BackupSummary(backup, phone, ready, busy, onBackup = {
+            runTask("Couldn’t save a backup. Check for messages and free storage.") {
+                store.create()
+                catalog = store.catalog()
+                message = "Backup saved"
+            }
+        }, onShare = { share = true })
+        Box(Modifier.fillMaxWidth().height(4.dp)) {
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium)
-        if (phone) {
-            Button(enabled = !busy && ready, onClick = {
-                runTask("Couldn’t save a backup. Check for messages and free storage.") {
-                    store.create()
-                    catalog = store.catalog()
-                    message = "Backup saved"
-                }
-            }) { Text("Back up now") }
+        key(optionsRevision) {
+            BackupOptions(store, schedule, catalog.older.isNotEmpty(), enabled = !busy)
         }
-        if (backup != null) {
-            OutlinedButton(enabled = !busy, onClick = { share = true }) { Text("Share backup") }
-        }
-        ListItem(headlineContent = { Text("Automatic backup") }, supportingContent = { Text(cadence.label) },
-            modifier = Modifier.clickable(enabled = !busy, role = Role.Button) { choosingCadence = true })
-        BackupRetention(store, latestOnly, catalog.older.isNotEmpty(), enabled = !busy)
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("Restore messages", style = MaterialTheme.typography.titleMedium)
+        HorizontalDivider(Modifier.padding(top = 4.dp))
+        BackupHeading("Restore messages")
         if (!phone) {
-            Text("Allow SMS access from the inbox to back up or restore messages.")
+            Text("Allow SMS access from the inbox to back up or restore messages.",
+                Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium)
         } else {
-            if (backup != null) OutlinedButton(enabled = ready && !busy, onClick = { review() }) {
-                Text("Restore last backup")
-            }
-            if (catalog.older.isNotEmpty()) {
-                TextButton(enabled = ready && !busy, onClick = { showingHistory = true }) { Text("Backup history") }
-            }
-            TextButton(enabled = ready && !busy, onClick = { picker.launch(arrayOf("application/xml", "text/xml")) }) {
-                Text("Restore from XML file")
+            if (backup != null) BackupAction("Restore last backup", ready && !busy) { review() }
+            if (catalog.older.isNotEmpty()) BackupAction("Backup history", ready && !busy) { showingHistory = true }
+            BackupAction("Restore from XML file", ready && !busy) {
+                picker.launch(arrayOf("application/xml", "text/xml"))
             }
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("TextMan settings", style = MaterialTheme.typography.titleMedium)
+        HorizontalDivider()
+        BackupHeading("TextMan settings")
         if (NotificationPrivacy(app).senders.isNotEmpty()) {
             Text("Settings XML includes numbers with hidden previews.", style = MaterialTheme.typography.bodySmall)
         }
         if (settingsMessage.isNotEmpty()) Text(settingsMessage, style = MaterialTheme.typography.bodyMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !busy, onClick = {
-                exportSettings.launch("TextMan-settings.xml")
-            }) { Text("Export settings") }
-            OutlinedButton(enabled = !busy, onClick = {
-                importSettings.launch(arrayOf("application/xml", "text/xml"))
-            }) { Text("Import settings") }
-        }
+        BackupAction("Export settings", !busy) { exportSettings.launch("TextMan-settings.xml") }
+        BackupAction("Import settings", !busy) { importSettings.launch(arrayOf("application/xml", "text/xml")) }
     }
     settings?.let { incoming ->
         AlertDialog(
@@ -222,39 +284,19 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
                         appearance.reload()
                         appearance.applyWindow(activity)
                     }
-                    cadence = schedule.cadence
-                    latestOnly.value = store.keepLatestOnly
+                    optionsRevision++
                     settingsMessage = "Settings imported"
                 }
             }) { Text("Import") } },
             dismissButton = { TextButton(onClick = { settings = null }) { Text("Cancel") } },
         )
     }
-    if (choosingCadence) AlertDialog(onDismissRequest = { choosingCadence = false },
-        title = { Text("Automatic backup") },
-        text = {
-            Column {
-                for (choice in BackupCadence.entries) ListItem(
-                    headlineContent = { Text(choice.label) },
-                    leadingContent = { RadioButton(selected = choice == cadence, onClick = null) },
-                    modifier = Modifier.clickable(role = Role.RadioButton) {
-                        choosingCadence = false
-                        runTask("Couldn’t change the backup schedule.") {
-                            check(withContext(Dispatchers.IO) { schedule.setCadence(choice) })
-                            cadence = choice
-                        }
-                    },
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { choosingCadence = false }) { Text("Cancel") } },
-    )
     if (showingHistory) AlertDialog(onDismissRequest = { showingHistory = false },
         title = { Text("Backup history") },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 for (older in catalog.older) {
-                    TextButton(onClick = { showingHistory = false; review(older = older) }) { Text(older.label()) }
+                    TextButton(onClick = { showingHistory = false; review(older = older) }) { Text("${older.timestamp()} · ${older.messageCount()}") }
                 }
             }
         },
@@ -298,7 +340,7 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
             },
             confirmButton = { if (complete) {
                 TextButton(onClick = { pending = null }) { Text("Done") }
-            } else TextButton(enabled = ready && canWrite && !busy, onClick = {
+            } else Button(enabled = ready && canWrite && !busy, onClick = {
                 runTask("Restore interrupted. Retry to add any remaining messages.") {
                     try {
                         val result = model.reconcilePhoneWrites(model.phoneReviewEpoch) { store.restore(preview) }

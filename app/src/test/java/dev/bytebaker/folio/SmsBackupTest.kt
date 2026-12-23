@@ -45,6 +45,14 @@ class SmsBackupTest {
         ui.waitUntil(10_000) { ui.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun assertBackupActionsAligned() {
+        val saveButton = ui.onNodeWithText("Back up now").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val shareButton = ui.onNodeWithText("Share backup").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(saveButton.top, shareButton.top)
+        assertEquals(saveButton.bottom, shareButton.bottom)
+        assertTrue(saveButton.right < shareButton.left)
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun settingsSavesAndSharesOnlyTheConfirmedVersionThenRestoresMissingMessages() {
@@ -68,10 +76,11 @@ class SmsBackupTest {
             ui.waitUntil(5_000) { ui.onAllNodes(hasText("Back up now") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithText("Back up now").performClick()
             visible("Backup saved")
-            visible("· 2 messages")
+            visible("2 messages")
             ui.activityRule.scenario.recreate()
-            visible("· 2 messages")
+            visible("2 messages")
             ui.onNodeWithText("Last backup").assertIsDisplayed()
+            assertBackupActionsAligned()
             ui.captureFixtureScreen("backup")
             ui.runOnIdle { assertFalse(ViewModelProvider(ui.activity)[InboxModel::class.java].archiveLock.enabled) }
             ui.onNodeWithText("Share backup").performClick()
@@ -197,6 +206,8 @@ class SmsBackupTest {
         select()
         ui.onNodeWithText("Import").performClick()
         visible("Settings imported")
+        ui.onNodeWithText("Weekly").assertIsSelected()
+        ui.onNodeWithText("Keep latest backup only").assertIsOff()
         assertEquals(expected, SettingsBackup.capture(app))
         assertTrue(OtpCleanupSchedule(app).expiry.startsAt > 0)
         assertEquals("never-share", app.getSharedPreferences("archive", 0).getString("pin_hash", null))
@@ -479,7 +490,10 @@ class SmsBackupTest {
         }
     }
 
-    @Test fun settingsSavesAndRestoresAnOlderBackupWithAutomaticBackupEnabled() {
+    @Test
+    @Config(qualifiers = "w320dp-h720dp-night-xhdpi", fontScale = 1.5f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun settingsSavesAndRestoresAnOlderBackupWithAutomaticBackupEnabled() {
         val app = ui.activity.application
         val roles = shadowOf(app.getSystemService(RoleManager::class.java))
         SyntheticSmsProvider(writable = true).use { provider ->
@@ -494,12 +508,14 @@ class SmsBackupTest {
             ui.onNodeWithText("Settings").performClick()
             ui.onNodeWithText("Backup & restore").performClick()
 
-            ui.onNodeWithText("Automatic backup").performScrollTo().performClick()
+            ui.onNodeWithText("Off").assertIsSelected()
+            ui.onNodeWithText("Weekly").assertIsDisplayed()
             ui.onNodeWithText("Daily").performClick()
-            visible("Daily")
-            assertEquals(BackupCadence.DAILY, BackupSchedule(app).cadence)
+            ui.onNodeWithText("Weekly").performClick()
             ui.onNodeWithText("Keep latest backup only").performScrollTo().assertIsOn().performClick()
-            ui.waitUntil(5_000) { !SmsBackup(app).keepLatestOnly }
+            ui.waitUntil(5_000) { BackupSchedule(app).cadence == BackupCadence.WEEKLY && !SmsBackup(app).keepLatestOnly }
+            ui.onNodeWithText("Weekly").assertIsSelected()
+            ui.onNode(isDialog()).assertDoesNotExist()
 
             fun save() {
                 val button = hasText("Back up now") and isEnabled()
@@ -508,10 +524,11 @@ class SmsBackupTest {
                 visible("Backup saved")
             }
             save()
-            visible("· 1 message")
+            visible("1 message")
             provider.add(2, "Home", "New message", 200, Sms.MESSAGE_TYPE_INBOX, 1)
             save()
-            visible("· 2 messages")
+            visible("2 messages")
+            assertBackupActionsAligned()
 
             val retention = ui.onNodeWithText("Keep latest backup only").performScrollTo().assertIsOff()
             val restore = ui.onNodeWithText("Restore messages")

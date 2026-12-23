@@ -49,12 +49,12 @@
 
 - **Dark mode** · Switch manually or follow your phone’s theme.
 - **Live previews** · Try Classic or Modern, adjust text size and pick an accent color.
-- **Backup and restore** · Back up daily or weekly. Keep all copies or just the latest.
+- **Backup and restore** · Back up daily or weekly. Keep all copies or just the latest. See how many texts a restore will add.
 
 <p align="center">
   <img src="docs/store/dark-mode.jpg" width="31%" alt="Dark mode conversation">
   <img src="docs/store/theme.jpg" width="31%" alt="Theme settings with a live message preview, layout choices and an accent color slider">
-  <img src="docs/store/backup.jpg" width="31%" alt="Local backups, XML restore and settings transfer">
+  <img src="docs/store/backup.jpg" width="31%" alt="Restore preview for 120 messages. 81 are already on the phone and 39 will be added.">
 </p>
 
 ## Setup
