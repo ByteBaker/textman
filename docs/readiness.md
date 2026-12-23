@@ -1,6 +1,8 @@
-# Release readiness and performance
+# Release readiness
 
-TextMan has an ARM64 preview for Android 9 and later. The preview uses a debug signing key. For current features, build commands and reference research, see the [README](../README.md), [build guide](build.md) and [SMS Organizer comparison](parity.md#v2-navigation-and-message-actions).
+**Preview · Android 9+ · ARM64**
+
+The [build guide](build.md) covers installation, signing and the carrier checklist. The default preview uses a debug key. Shared test APKs can use a separate test key.
 
 ## Repository structure
 
@@ -11,32 +13,25 @@ TextMan has an ARM64 preview for Android 9 and later. The preview uses a debug s
 | [`scripts/`](../scripts) and [`gradle/`](../gradle) | The native build generates Kotlin bindings and builds the host and phone libraries from the same Rust source. Gradle builds the APKs. The wrapper checksum, Android SDK and NDK versions, and Cargo lockfile are checked in. Generated files and local tools stay out of Git. |
 | [`app/src/test/`](../app/src/test) and [`docs/`](.) | Robolectric tests exercise Android flows with disposable providers. The docs cover architecture, build setup, and device checks. Carrier and system UI checks are manual. |
 
-Keep the single Android module and single Rust crate for the first release. The Android package is fairly flat, especially around the inbox, cleanup, and privacy settings. Move related code and tests into feature packages when those areas next change. A package move is optional for the first release.
-
-TextMan uses `dev.bytebaker.textman` (and `dev.bytebaker.textman.transport` for carrier testing). Android installs it separately from the old `dev.bytebaker.folio` preview. Grant SMS access in the new app to read the existing phone inbox. Drafts and settings are stored in the old preview. Shared `.folio` backups remain readable. [Android application IDs](https://developer.android.com/build/configure-app-module#set-the-application-id)
-
 ## Release build audit
 
-`:app:assembleRelease`, `:app:bundleRelease` and `:app:lintRelease` passed locally. The APK and bundle are unsigned. The release APK is ARM64 only. Its APK alignment and all three bundled shared libraries passed the 16 KB alignment checks. Runtime testing on a 16 KB device is pending. Release lint reported zero errors and 21 warnings, including two API-level warnings to review against Android 9. [Android 16 KB guidance](https://developer.android.com/guide/practices/page-sizes)
-
-The repository includes [GitHub Actions checks and release candidate builds](build.md#git-hooks-and-ci). The terminal build was verified on Apple Silicon. A hosted Linux run and tests of an installed, production-signed build are still pending.
+- **App IDs** · `dev.bytebaker.textman` for the main app and `dev.bytebaker.textman.transport` for carrier tests. Earlier Folio previews have separate private storage.
+- **Local builds** · The terminal build runs on Apple Silicon. Gradle produces an unsigned release APK and bundle. The [verification script](../scripts/verify-apk.sh) checks ARM64 packaging and 16 KB alignment.
+- **Upgrades** · Keep the application ID and signing identity stable. Before uninstalling, save SMS and settings XML outside the app. Updated TextMan installs convert valid older private snapshots to XML. Previously shared binary backups need the earlier app to open them.
 
 ## First release checklist
 
-Work through these in order. Pick the distribution channel before choosing the production signing key.
-
-1. **Set up production packaging and upgrades.** The `release` build type has no production signing setup. The optimized preview applies R8 rules for the generated Rust bindings and JNA. Give the production build the same coverage and keep signing secrets outside the repo. Decide how existing debug-preview users migrate and publish the instructions. A different package ID creates a separate install. An update under the same package ID needs a compatible signing key. [Android app signing](https://developer.android.com/studio/publish/app-signing)
-2. **Verify the permissions flow for the chosen channel.** The preview may ask for SMS access before it holds the default SMS role. For Google Play’s default-handler path, require the role before requesting restricted SMS access and stop using that access on role loss. Submit the permission declaration and document the SMS-only scope, offline access and backup sharing in the public listing and privacy policy. For direct APK distribution, verify that the regular installer on supported phones grants the access needed when users choose TextMan as default. [Google Play SMS policy](https://support.google.com/googleplay/android-developer/answer/16558241?hl=en) · [Permission declarations](https://support.google.com/googleplay/android-developer/answer/9214102?hl=en)
-3. **Verify the first hosted build.** Confirm the pinned Rust toolchain, dependency audits, Android checks and ARM64 packaging pass on the Linux runner. Run the manual candidate build and verify its checksums against the downloaded files. Publish the source revision and third-party notices with the release. [Build checks](build.md#checks) · [Android 16 KB guidance](https://developer.android.com/guide/practices/page-sizes)
-4. **Verify the signed build on phones.** Use the [carrier test checklist](build.md#carrier-test-build) on a disposable line, and cover Android 9 and a current Android version. Check the first install, same-key update, role change, both sending SIMs, receive after restart, real share and restore, Archive lock, OTP visibility on a locked phone, and notification actions. Repeat the large inbox and long conversation measurements on the same device with the same fixture.
-
-| Check | Pass condition |
+| Area | Ready when |
 | --- | --- |
-| Focused unit tests | Extend the existing role and inbox tests when the permission flow changes. Confirm the restricted SMS prompt follows role selection and data access stops when the role is lost. The backup and draft notification tests cover the name change and the existing backup format. Signing and device behavior are checked on artifacts and phones. |
-| Regression and build | From a clean checkout, Rust and Android suites pass, lint reports zero errors, and the release APK or bundle carries the expected package, build version and signing identity. The packaged native libraries meet the 16 KB checks. Check APK labels with `aapt2 dump badging`. The preview says TextMan, and the carrier build says TextMan Transport. |
-| Normal app use | Install through the chosen channel, open the inbox and grant access through system settings. Test SMS arrive once, send from the chosen SIM, and reflect notification actions in the inbox. An upgrade keeps settings and drafts. An older backup restores missing messages once. A cold launch shows a complete folder, and swiping and opening a long thread do not regress against the measured preview. |
+| [Signing](https://developer.android.com/studio/publish/app-signing) | Production keys are backed up outside the repository. A higher version installs over a same-key build and preserves drafts, settings and backups. |
+| Permissions | The distribution channel’s SMS requirements are met. For Google Play, review the [default-handler requirements](https://support.google.com/googleplay/android-developer/answer/16558241) and [permission declaration](https://support.google.com/googleplay/android-developer/answer/9214102). Verify role denial and loss on a device. |
+| [CI](build.md#git-hooks-and-ci) | Hosted hooks, audits, Rust tests, Android tests, lint and packaging pass. Download a candidate and verify its revision and checksums. |
+| [Device tests](build.md#carrier-test-build) | Check Android 9, a current Android release and a [16 KB device](https://developer.android.com/guide/practices/page-sizes). Verify dual SIM, separate recipients, incoming alerts, privacy, XML restore and upgrade behavior on test lines. |
+| Performance | Repeat the large inbox, swipe and long-thread checks below with the same fixtures on the signed build. |
 
 ## Historical measurements
+
+These benchmarks describe the builds named below. The earlier backup measurements predate XML export.
 
 These results describe the named builds, test data and devices. Earlier builds used the Folio name.
 

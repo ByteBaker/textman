@@ -5,7 +5,7 @@
 <h1 align="center">TextMan</h1>
 
 <p align="center">
-  Free, open-source SMS for Android. All sorting happens on your phone.<br>
+  Free, open-source SMS for Android. Sorted on your phone.<br>
   No ads, no account, no internet permission.
 </p>
 
@@ -17,48 +17,39 @@
 </p>
 
 <p align="center">
-  <img src="docs/store/inbox.jpg" width="23%" alt="Personal inbox in the Modern layout">
-  <img src="docs/store/otp-cleanup.jpg" width="23%" alt="Review OTP messages before deletion">
-  <img src="docs/store/otp-expiry.jpg" width="23%" alt="OTP expiry picker with six hours selected">
-  <img src="docs/store/privacy.jpg" width="23%" alt="Notification previews, Archive lock and Recents privacy">
+  <img src="docs/store/inbox.jpg" width="23%" alt="Personal inbox">
+  <img src="docs/store/otp-cleanup.jpg" width="23%" alt="Review OTPs or set them to expire automatically">
+  <img src="docs/store/otp-copy.jpg" width="23%" alt="One-tap OTP copy and expanded notification">
+  <img src="docs/store/summaries.jpg" width="23%" alt="Payment, train and delivery summaries">
 </p>
 
 ## Inbox
 
-- **Personal** opens first. Swipe to Transactions, Promotions or Starred. Promotions stay silent.
-- **Business threads** group related sender IDs by name and folder, with logos where available.
-- **Alerts** show copyable OTPs, payments, bills, train tickets, deliveries and missed calls. Expand for the full SMS. Deleting from an alert gives you eight seconds to undo.
-- **Search** handles typos and reordered words. Numbers and codes stay exact.
-- **Compose** a draft, schedule a text, choose a SIM or turn on delivery reports.
+- **Categories** · Personal, Transactions, Promotions and Starred. Promotions stay silent.
+- **Business threads** group related sender IDs under familiar names and logos.
+- **Smart alerts** highlight OTPs, payments, bills, train tickets, deliveries and missed calls.
+- **Search** handles typos and similar words. Numbers and codes stay exact.
 
 ## Cleanup and privacy
 
-- **Inbox Cleanup** skips starred and archived texts. Review OTPs or filter by business.
-- **Set OTP expiry** for standalone codes from 1 hour to 90 days. **New OTPs only** keeps existing texts.
-- **Hide notification previews** for selected people or everyone. Hide TextMan in Recents.
-- **Lock Archive** with a PIN or your phone’s screen lock.
-- **Back up** manually, daily or weekly. Keep one copy or all. Restore from `.folio` or SMS Backup & Restore XML.
-
-<details>
-<summary>More screenshots · Business senders, dark mode, setup and backups</summary>
+- **OTP expiry** · Clear old codes automatically after an hour, a day or up to 90 days.
+- **Inbox Cleanup** · Review codes or filter by business. Starred and archived texts stay safe.
+- **Privacy** · Hide previews for selected people or everyone. Lock Archive with a PIN or your phone’s screen lock.
+- **XML backups** · Save SMS daily or weekly. Export settings separately.
 
 <p align="center">
-  <img src="docs/store/sender-names.jpg" width="23%" alt="Transactions grouped by business">
-  <img src="docs/store/dark-mode.jpg" width="23%" alt="Conversation in dark mode">
-  <img src="docs/store/setup.jpg" width="23%" alt="Live appearance preview during setup">
-  <img src="docs/store/backup.jpg" width="23%" alt="Last backup, schedule and retention settings">
+  <img src="docs/store/sender-names.jpg" width="23%" alt="Business names and logos">
+  <img src="docs/store/privacy.jpg" width="23%" alt="Private notifications, Recents and Archive lock">
+  <img src="docs/store/dark-mode.jpg" width="23%" alt="Dark mode conversation">
+  <img src="docs/store/backup.jpg" width="23%" alt="Local backups, XML restore and settings transfer">
 </p>
-
-</details>
 
 ## Setup
 
-1. Preview Classic and Modern layouts, light and dark modes, accent color and text size.
-2. Allow SMS access. Make TextMan your default for alerts, cleanup and restore.
-3. Open **Settings** for Inbox Cleanup, Privacy, permissions and your blocklist.
+Make TextMan your default SMS app for incoming alerts, cleanup and restore. Contacts access is optional.
 
-Uninstalling removes local backups. Use **Share backup** to save an unencrypted `.folio` copy elsewhere first.
+Moving phones? Use **Settings → Backup & restore** to share your SMS and export settings. Keep both XML files private. Uninstalling removes local backups.
 
 ---
 
-[Build, test and sign](docs/build.md) · [Kotlin and Rust architecture](docs/design.md) · [Sender rules](docs/parity.md#sender-names-and-categories) · [Artwork credits](app/src/main/assets/licenses/sender-logos.md)
+[Build, test and sign](docs/build.md) · [Architecture](docs/design.md) · [Sender rules](docs/parity.md#sender-names-and-categories) · [Artwork credits](app/src/main/assets/licenses/sender-logos.md)

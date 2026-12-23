@@ -5,18 +5,16 @@ as the retirement date and asks people to back up important data. [Android Autho
 reproduced the notice](https://www.androidauthority.com/microsoft-sms-organizer-app-shutdown-date-3743548/).
 What still works after that date is unknown.
 
-The first target is a sorted inbox that people can correct offline. The table
-records what Microsoft described and what reviewers saw in particular versions.
-The checks describe goals for this project. See the [project README](../README.md)
-for what runs today.
+## TextMan today
 
-For each feature, compare the same synthetic messages on both apps. Record
-where the user starts, which taps are needed, what appears and what survives
-reopening the app. Different algorithms are fine when those experiences match.
-For example, Microsoft's documented OTP flow starts while the user is in
-another app. They copy the code from the notification and paste it without
-opening their inbox. TextMan also offers Copy from its OTP alert and from the
-conversation. Its alert can delete the code message directly. [Microsoft's OTP walkthrough][smart]
+| Area | TextMan behavior |
+| --- | --- |
+| [Sender rules](#sender-names-and-categories) | On-device sorting, business names and bundled logos in both layouts. |
+| [Cleanup](#inbox-cleanup-and-classification) | Review codes or business messages. Automatic expiry applies to standalone OTPs. |
+| Notifications | Copy an OTP directly from its alert or tap its underlined digits in a conversation. Expand summaries to read the SMS. [Reference flow][smart] |
+| [Backup](design.md#local-backup-and-restore) | Separate XML files for SMS and settings. Android’s document picker handles transfer. |
+
+The sections below describe the reference APK and older public reports. The [README](../README.md) lists the preview features. Finance dashboards, offers, reminders and group MMS are outside the current scope.
 
 ## Evidence from the Android package
 
@@ -105,7 +103,7 @@ Cleanup previews and Classic inbox rows keep the original sender IDs. [TRAI head
 
 Modern shows a service name when a business has several services. Jio Payments
 Bank and JioMart have separate titles and still share the Jio cleanup group.
-The app looks up logos locally using the exact middle part of a carrier header.
+Both layouts use the same local logo catalog. A match requires the exact middle part of a carrier header.
 The network prefix and category suffix can vary. Case variants need their own
 entry because two spellings can belong to different companies. Bare numbers,
 body text, and contact names cannot trigger a logo.
@@ -172,9 +170,9 @@ by inspecting `com.microsoft.android.smsorganizer.StartupActivity.onCreate`.
 Inspect a named class before choosing an overloaded method. The APK and
 decompiled Microsoft code stay outside the repository. [REA Android workflow at the inspected revision](https://github.com/morluto/rea/blob/6b6e3e4d991fc4f35dce8af112c19fca2ebc8ac5/.agents/skills/reverse-engineer-anything/references/android-applications.md)
 
-## What needs to work
+## Historical feature comparison
 
-| Area | Evidence from SMS Organizer | Proposed check with synthetic data |
+| Area | Evidence from SMS Organizer | Reference behavior to compare |
 | --- | --- | --- |
 | Inbox | Microsoft described [local sorting][offers] into Personal, Transactions and Promotions. [Starred and Unread][play] help find messages. | Open a chat, a debit alert and a sale offline. Each appears in the right category. Star one SMS and read it. It stays starred and leaves Unread. |
 | Corrections | A [sender filter][filters] could apply to future texts. Users could also [archive and block][archive]. | Move a sender, restart and receive a new SMS from that sender. The choice sticks. A similar sender stays independent. Restoring an archived chat preserves its text. |
@@ -189,41 +187,13 @@ decompiled Microsoft code stay outside the repository. [REA Android workflow at 
 
 ## Regional and service dependencies
 
-- **Indian Railways.** Microsoft’s [train cards][rail] showed the booking reference
-  (PNR), route, seats and reservation status. Test a waitlisted ticket followed by
-  a confirmation. One card should show the latest status offline. Live status,
-  GPS tracking, sharing, coach service requests and food booking need separate
-  checks. The user must approve any outgoing text.
-- **Offers.** The [Offers Hub][offers] mixed inbox coupons with Bing offers and
-  could use app activity to trigger alerts. A local version can let people find
-  and copy a coupon from their own messages. Keep external promotions and app
-  tracking out of the ad-free product.
-- **Historical services.** Microsoft offered [CBSE exam results in 2019][cbse].
-  An [early review][filters] also described free web-based SMS in India.
-  Confirm present availability and access terms before promising equivalents.
+The reference app offered [Indian Railways services][rail], [coupon discovery][offers], [exam results][cbse] and, in some releases, [web SMS][filters]. TextMan extracts details from the messages on the phone. Live train tracking, external offers and remote services are outside its scope.
 
 ## Migration and remaining evidence
 
-Android’s [Telephony provider](https://developer.android.com/reference/android/provider/Telephony)
-stores SMS and MMS. TextMan reads received and sent SMS with the user’s permission.
-Existing threads can therefore appear on the same phone without exporting a backup. Switching apps does not transfer private state by itself. Android
-[removes app-specific files on uninstall](https://developer.android.com/training/data-storage/app-specific).
-Preserve important reminders and settings separately before removing the old app.
-Compatibility with Microsoft’s Drive backups, stars and sender rules is unverified.
-Test migration with a disposable inbox and known counts before recommending a switch.
+Android’s [Telephony provider](https://developer.android.com/reference/android/provider/Telephony) keeps existing SMS available when switching apps. App-specific settings, stars, reminders and cloud backups stay with their original app. Save anything important before [uninstalling](https://developer.android.com/training/data-storage/app-specific).
 
-For comparison, [Clear SMS on F-Droid](https://f-droid.org/packages/app.clearsms/)
-already describes open-source rules, finance summaries, reminders and MMS. Its
-five categories differ from Microsoft’s three. Compare both with the same
-messages, especially a bank sending receipts and offers from one address.
-The listings alone cannot establish accuracy.
-
-For each change, add a focused unit test using the relevant example and a near
-miss. Rerun the full existing suite and build from the repository root. Both
-must pass. Then repeat the row’s check through the app and record the build,
-Android version, locale and outcome. Use test devices with synthetic messages.
-Verify dual-SIM routing, carrier SMS and behavior after losing the default SMS
-role before using the app as a daily messenger.
+Use the same synthetic data for comparisons. Record the app version, Android version, locale and settings. For each rule, test a positive case and a near miss. Follow the [device checklist](build.md#carrier-test-build) for permissions, dual SIM and delivery.
 
 [play]: https://play.google.com/store/apps/details?hl=en_IN&id=com.microsoft.android.smsorganizer
 [signature]: https://www.apkmirror.com/apk/microsoft-corporation/microsoft-sms-organizer-clean-blocker-reminders-backup/microsoft-sms-organizer-clean-blocker-reminders-backup-1-1-273-release/sms-organizer-1-1-273-android-apk-download/
