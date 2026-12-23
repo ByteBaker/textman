@@ -17,13 +17,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,22 +27,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.bytebaker.folio.AppearanceStore
+import dev.bytebaker.folio.dialCountry
 import dev.bytebaker.folio.FolioTheme
 import dev.bytebaker.folio.MessagingActions
 import dev.bytebaker.folio.SentSmsResult
@@ -70,7 +63,7 @@ class SmsComposeActivity : ComponentActivity() {
                             TextButton(onClick = ::finish) { Text("Back") }
                             Text("This editor supports plain SMS.")
                         } else {
-                            val address = intent.data?.takeIf { it.scheme in setOf("sms", "smsto") }?.schemeSpecificPart.orEmpty()
+                            val address = intent.data?.takeIf { it.scheme in setOf("sms", "smsto") }?.schemeSpecificPart.orEmpty().substringBefore('?')
                             SmsEditor(address, intent.getStringExtra("sms_body").orEmpty(), intent.getStringExtra(EXTRA_DRAFT_ID), ::finish) { sent ->
                                 if (callingPackage == packageName) setResult(RESULT_OK, MessagingActions.sentIntent(sent))
                                 finish()
@@ -102,7 +95,6 @@ private fun SmsEditor(address: String, body: String, requestedId: String?, onClo
     val writer = remember(address, body, requestedId, replyTo) { SmsWriter(app, replyTo) }
     var restore by rememberSaveable(address, body, requestedId) { mutableStateOf(requestedId) }
     var focusMessage by remember { mutableStateOf(false) }
-    var recipientFocused by remember { mutableStateOf(false) }
     var waitingId by rememberSaveable { mutableStateOf<String?>(null) }
     var sentAddress by rememberSaveable { mutableStateOf("") }
     var sentHash by rememberSaveable { mutableStateOf("") }
@@ -124,29 +116,48 @@ private fun SmsEditor(address: String, body: String, requestedId: String?, onClo
     LaunchedEffect(writer) { statusRevision.collect { writer.refreshStatus() } }
     val item = writer.entry
     LaunchedEffect(item?.id) { item?.let { restore = it.id } }
-    LaunchedEffect(item?.id, item?.status) {
+    val group = writer.recipients
+    LaunchedEffect(item?.id, item?.status, group) {
         if (item != null && item.status in setOf(SendStatus.SENT, SendStatus.DELIVERED)) {
             if (onClose == null) writer.newDraft(address, "", item.sim)
             else if (waitingId == item.id) {
-                waitingId = null
-                onSent?.invoke(SentSmsResult(sentAddress, item.started, sentHash, item.providerId))
+                if (group.isEmpty()) {
+                    waitingId = null
+                    onSent?.invoke(SentSmsResult(sentAddress, item.started, sentHash, item.providerId))
+                }
+                else if (group.all { it.status == SendStatus.SENT || it.status == SendStatus.DELIVERED }) onClose()
             }
         }
     }
     Column(if (onClose == null) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
         if (onClose != null) {
             val access = rememberRecipientContactsAccess()
-            val name = rememberRecipientName(item?.recipient.orEmpty(), access.granted)
             val focusManager = LocalFocusManager.current
-            RecipientBar(writer, name.takeUnless { recipientFocused }, onClose, writer::toggleHistory,
-                onFocusChanged = { recipientFocused = it }, onNext = { focusMessage = true })
+            val recipients = remember(item?.id, group.isNotEmpty()) {
+                val addresses = if (group.isEmpty()) item?.recipient.orEmpty() else group.joinToString(";") { it.recipient }
+                RecipientInput(addresses, app.dialCountry())
+            }
+            RecipientBar(writer, recipients, access, onClose) { focusMessage = true }
             HorizontalDivider()
             Column(Modifier.weight(1f).fillMaxWidth().pointerInput(focusManager) {
-                detectTapGestures { if (recipientFocused) focusManager.clearFocus() }
+                detectTapGestures { focusManager.clearFocus() }
             }.verticalScroll(rememberScrollState())) {
-                if (recipientFocused && !writer.historyVisible && item?.status == SendStatus.DRAFT) RecipientSuggestions(item.recipient, access) {
-                    writer.edit(item.copy(recipient = it.number))
-                    focusMessage = true
+                if (recipients.focused && !writer.historyVisible && item?.status == SendStatus.DRAFT) {
+                    RecipientSuggestions(recipients.query, access) {
+                        recipients.pick(it, writer)
+                        focusMessage = true
+                    }
+                }
+                if (!writer.historyVisible) for (attempt in group) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("${attempt.recipient} · ${attempt.status.label}", Modifier.weight(1f))
+                        if (attempt.status == SendStatus.FAILED && attempt.body.isNotEmpty()) {
+                            TextButton(onClick = { writer.newDraft(attempt.recipient, attempt.body, attempt.sim) }) {
+                                Text("Edit draft")
+                            }
+                        }
+                    }
                 }
                 if (writer.historyVisible && writer.loadingHistory) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -177,9 +188,9 @@ private fun SmsEditor(address: String, body: String, requestedId: String?, onClo
         }
         writer.problem?.let { Text(it, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall) }
         if (item == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else MessageBar(writer, item, if (onClose == null) "Reply" else "Message...", focusMessage, { focusMessage = false }) { sim ->
+        else if (group.isEmpty()) MessageBar(writer, item, if (onClose == null) "Reply" else "Message...", focusMessage, { focusMessage = false }) { sim, firstNumber ->
             waitingId = item.id
-            sentAddress = item.recipient.filter { it == '+' || it in '0'..'9' }
+            sentAddress = firstNumber
             sentHash = smsBodySha256(item.body)
             writer.submit(item, sim)
         }
@@ -187,62 +198,8 @@ private fun SmsEditor(address: String, body: String, requestedId: String?, onClo
 }
 
 @Composable
-private fun RecipientBar(
-    writer: SmsWriter,
-    name: String?,
-    onClose: () -> Unit,
-    onHistory: () -> Unit,
-    onFocusChanged: (Boolean) -> Unit,
-    onNext: () -> Unit,
-) {
-    val item = writer.entry
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    var initialFocus by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(item?.id) {
-        if (item != null && initialFocus) {
-            initialFocus = false
-            if (item.recipient.isEmpty()) { focus.requestFocus(); keyboard?.show() }
-        }
-    }
-    val pick = rememberContactPicker(onContact = { contact ->
-        writer.entry?.let { writer.edit(it.copy(recipient = contact.number)); onNext() }
-    }, onError = { writer.problem = it })
-    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        Text("New message", Modifier.weight(1f), fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
-        IconButton(onClick = onHistory, enabled = !writer.busy) { Icon(Icons.Filled.MoreVert, "Drafts and recent sends") }
-    }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("To:", fontSize = 16.sp)
-        BasicTextField(item?.recipient.orEmpty(), { value -> item?.let { writer.edit(it.copy(recipient = value)) } },
-            Modifier.weight(1f).padding(horizontal = 8.dp).focusRequester(focus).onFocusChanged { onFocusChanged(it.isFocused) },
-            enabled = item?.status == SendStatus.DRAFT && !writer.busy,
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
-            keyboardActions = KeyboardActions(onNext = { if (item != null && MessagingActions.canReply(item.recipient)) onNext() }),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), decorationBox = { input ->
-                Box {
-                    if (name != null) {
-                        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Box(Modifier.alpha(0f)) { input() }
-                    } else {
-                        if (item?.recipient.isNullOrEmpty()) Text("Type by name, number etc", fontSize = 16.sp,
-                            maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        input()
-                    }
-                }
-            })
-        IconButton(enabled = item?.status == SendStatus.DRAFT && !writer.busy, onClick = pick) {
-            Icon(Icons.Filled.Person, "Choose contact")
-        }
-    }
-}
-
-@Composable
 private fun MessageBar(writer: SmsWriter, item: ComposeEntry, placeholder: String, focusMessage: Boolean,
-    onFocusHandled: () -> Unit, onSend: (Int) -> Unit) {
+    onFocusHandled: () -> Unit, onSend: (Int, String) -> Unit) {
     val context = LocalContext.current
     var options by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
@@ -277,6 +234,8 @@ private fun MessageBar(writer: SmsWriter, item: ComposeEntry, placeholder: Strin
         }
         return
     }
+    val country = remember(context) { context.dialCountry() }
+    val recipients = remember(item.recipient, country) { smsRecipients(item.recipient, country) }
     val sim = writer.selectedSim(item)
     var scheduling by rememberSaveable(item.id) { mutableStateOf(false) }
     if (scheduling && sim != null) ScheduleSmsDialog(item, sim, onDismiss = { scheduling = false }) { text, due ->
@@ -314,6 +273,10 @@ private fun MessageBar(writer: SmsWriter, item: ComposeEntry, placeholder: Strin
                 Box { if (item.body.isEmpty()) Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant); input() }
             })
     }
+    if (recipients != null && recipients.size > 1) {
+        Text("Separate SMS to ${recipients.size} recipients", Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (count != null && (count[0] > 1 || count[2] <= 10)) {
         Text("${count[2]} / ${count[0]}", Modifier.fillMaxWidth().padding(end = 12.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.End, fontSize = 11.sp)
@@ -322,7 +285,7 @@ private fun MessageBar(writer: SmsWriter, item: ComposeEntry, placeholder: Strin
         IconButton(onClick = attach, enabled = !writer.busy) { Icon(Icons.Filled.Person, "Attach contact as text") }
         IconButton(enabled = !writer.busy, onClick = {
             when {
-                !MessagingActions.canReply(item.recipient) -> writer.problem = "Enter one SMS phone number."
+                recipients == null -> writer.problem = "Check the recipient numbers."
                 !writer.sendAllowed -> smsPermission.launch(Manifest.permission.SEND_SMS)
                 sim == null && !writer.phoneAllowed -> phonePermission.launch(Manifest.permission.READ_PHONE_STATE)
                 sim == null -> { writer.problem = "Select an active SMS SIM."; options = true }
@@ -347,12 +310,12 @@ private fun MessageBar(writer: SmsWriter, item: ComposeEntry, placeholder: Strin
         if (!expanded && item.body.isEmpty()) Text(placeholder, Modifier.weight(1f).clickable { expanded = true; requestFocus = true }.padding(8.dp),
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else Spacer(Modifier.weight(1f))
-        if (item.body.isNotBlank()) FilledIconButton(enabled = !writer.busy && MessagingActions.canReply(item.recipient), onClick = {
+        if (item.body.isNotBlank()) FilledIconButton(enabled = !writer.busy && recipients != null, onClick = {
             when {
                 !writer.sendAllowed -> smsPermission.launch(Manifest.permission.SEND_SMS)
                 sim == null && !writer.phoneAllowed -> phonePermission.launch(Manifest.permission.READ_PHONE_STATE)
                 sim == null -> { writer.problem = "Select an active SMS SIM."; options = true }
-                else -> onSend(sim.id)
+                else -> onSend(sim.id, checkNotNull(recipients).first())
             }
         }) { Icon(Icons.AutoMirrored.Filled.Send, "Send SMS") }
     }
@@ -367,7 +330,7 @@ private fun ScheduleSmsDialog(item: ComposeEntry, sim: SimChoice, onDismiss: () 
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Schedule SMS") }, text = {
         Column {
             Text("Recipients", style = MaterialTheme.typography.labelMedium)
-            Text(item.recipient + " · " + sim.label)
+            Text(item.recipient.replace(";", ", ") + " · " + sim.label, Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState()))
             OutlinedTextField(text, { text = it }, label = { Text("Message Text") }, maxLines = 4)
             TextButton(onClick = {
                 val picked = Calendar.getInstance().apply { if (due > 0) timeInMillis = due }

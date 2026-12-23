@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony.Sms
 import androidx.compose.runtime.*
-import dev.bytebaker.folio.MessagingActions
 
 /** UI state is updated on the main thread. The serialized queue orders draft edits, Send and callbacks. */
 internal class SmsWriter(private val app: Context, private val replyTo: String? = null) {
@@ -16,6 +15,8 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
     private val main = Handler(Looper.getMainLooper())
     private var closed = false
     var entry by mutableStateOf<ComposeEntry?>(null)
+        private set
+    var recipients by mutableStateOf(emptyList<ComposeEntry>())
         private set
     var saved by mutableStateOf(emptyList<ComposeEntry>())
         private set
@@ -53,11 +54,12 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
 
     fun open(address: String, body: String, id: String?) {
         refreshAccess()
-        if (address.isNotEmpty() && !MessagingActions.canReply(address)) problem = "Enter one phone number to send an SMS."
+        if (address.isNotEmpty() && smsRecipients(address, store.country) == null) problem = "Check the recipient numbers."
         runWork {
             val draft = display(store.draft(address, body, id))
+            val group = batch(draft)
             val scheduled = replyTo?.let(store::schedules).orEmpty()
-            post { entry = draft; saved = scheduled }
+            post { recipients = group; entry = draft; saved = scheduled }
         }
     }
 
@@ -77,6 +79,7 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
     fun switch(item: ComposeEntry) {
         historyVisible = false
         flush()
+        recipients = emptyList()
         entry = item
         problem = null
         refreshStatus()
@@ -86,7 +89,7 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
         flush()
         runWork {
             val draft = store.newDraft(address, body, sim)
-            post { entry = draft; problem = null; refreshStatus() }
+            post { recipients = emptyList(); entry = draft; problem = null; refreshStatus() }
         }
     }
 
@@ -127,9 +130,11 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
         main.removeCallbacks(saveDraft)
         runWork {
             val message = sendOnce(store, DeviceRadio(app), item.copy(sim = sim))
-            mirrorResult(app, store, item.id)
+            mirrorSubmission(app, store, item.id)
             val result = store.read(item.id)?.let(::display)
+            val group = batch(result)
             post {
+                recipients = group
                 busy = false
                 problem = message
                 if (result != null) entry = result
@@ -152,6 +157,7 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
         if (current == null && !showHistory) return
         runWork {
             val result = current?.let { store.read(it.id)?.let(::display) }
+            val group = batch(result)
             val drafts = when {
                 replyTo != null -> store.schedules(replyTo)
                 showHistory -> store.drafts()
@@ -159,7 +165,10 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
             }
             val attempts = if (showHistory) store.recent().map(::display) else emptyList()
             post {
-                if (entry?.id == current?.id && result != null && result.status != SendStatus.DRAFT) entry = result
+                if (entry?.id == current?.id && result != null && result.status != SendStatus.DRAFT) {
+                    recipients = group
+                    entry = result
+                }
                 if (replyTo != null || (showHistory && historyVisible)) saved = drafts
                 if (showHistory && historyVisible) {
                     recent = attempts
@@ -168,6 +177,9 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
             }
         }
     }
+
+    private fun batch(entry: ComposeEntry?) = if (entry == null || entry.parts == 0) emptyList()
+        else store.batch(entry.id).map(::display)
 
     private fun display(item: ComposeEntry): ComposeEntry {
         val id = item.providerId ?: return item

@@ -17,6 +17,7 @@ import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import dev.bytebaker.folio.MessagingActions
+import dev.bytebaker.folio.phoneKey
 import dev.bytebaker.folio.deliveryReportsEnabled
 import dev.bytebaker.folio.holdsSmsRole
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,35 +112,54 @@ internal class DeviceRadio(private val context: Context) : OutboundRadio {
     }
 }
 
+internal fun smsRecipients(input: String, country: String): List<String>? {
+    val numbers = input.split(';', ',').map { raw ->
+        if (!MessagingActions.canReply(raw)) return null
+        raw.filter { it == '+' || it in '0'..'9' }
+    }
+    return numbers.distinctBy { phoneKey(it, country) ?: it }
+}
+
 /** Returns a UI explanation only when the draft can still be edited. */
 internal fun sendOnce(store: SmsOutbox, radio: OutboundRadio, draft: ComposeEntry, due: Long = 0): String? {
     // Flush the last keystroke before preflight. An unavailable SIM leaves the draft editable.
     if (due == 0L) store.save(draft)
-    if (!MessagingActions.canReply(draft.recipient) || draft.body.isBlank()) return "Enter a phone number and message."
+    val numbers = smsRecipients(draft.recipient, store.country) ?: return "Check the recipient numbers."
+    if (draft.body.isBlank()) return "Enter a message."
     if (!radio.available(draft.sim)) return "Check SMS permission and choose an active SIM."
-    val message = draft.copy(recipient = draft.recipient.filter { it == '+' || it in '0'..'9' },
+    val message = draft.copy(recipient = numbers.first(),
         reportsRequested = radio.requestsDeliveryReports())
     val parts = try { radio.split(message) } catch (_: RuntimeException) { return "SMS service is unavailable." }
     if (parts.size !in 1..255) return "This text has too many SMS parts."
     val ownRow = radio.ownsProviderWrites()
-    if (!store.claim(message, parts.size, due)) return null
+    val attempts = store.claimRecipients(message, numbers, parts.size, due)
+    for (attempt in attempts) submitClaimed(store, radio, attempt, parts, ownRow)
+    return null
+}
+
+private fun submitClaimed(store: SmsOutbox, radio: OutboundRadio, message: ComposeEntry, parts: List<String>, ownRow: Boolean) {
     try {
         // Android persists non-default sends. Only the role holder may write an outbox row.
         if (ownRow) {
-            val claimed = checkNotNull(store.read(draft.id))
-            store.providerRow(draft.id, radio.insertOutbox(claimed))
+            val claimed = checkNotNull(store.read(message.id))
+            store.providerRow(message.id, radio.insertOutbox(claimed))
         }
-        if (radio.ownsProviderWrites() != ownRow || !radio.available(draft.sim)) {
-            store.failedBeforeSubmission(draft.id)
-            return null
+        if (radio.ownsProviderWrites() != ownRow || !radio.available(message.sim)) {
+            store.failedBeforeSubmission(message.id)
+            return
         }
     } catch (_: RuntimeException) {
-        store.failedBeforeSubmission(draft.id)
-        return null
+        store.failedBeforeSubmission(message.id)
+        return
     }
     // A binder failure after crossing the dispatch boundary can have an unknown result.
-    try { radio.submit(message, parts) } catch (_: RuntimeException) { return null }
-    return null
+    try { radio.submit(message, parts) } catch (_: RuntimeException) { return }
+}
+
+internal fun mirrorSubmission(context: Context, store: SmsOutbox, id: String) {
+    val attempts = store.batch(id)
+    if (attempts.isEmpty()) mirrorResult(context, store, id)
+    else attempts.forEach { mirrorResult(context, store, it.id) }
 }
 
 internal fun mirrorResult(context: Context, store: SmsOutbox, id: String) {

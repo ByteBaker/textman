@@ -101,6 +101,27 @@ class SmsOutboxTest {
         }
     }
 
+    @Test fun multipleRecipientsHaveIndependentCallbacksAcrossRepeatedSendsAndAlarms() {
+        val radio = FakeRadio().apply { owns = false }
+        SmsOutbox(app).use { store ->
+            val draft = store.newDraft("5550101;5550102;5550101", "Test", 7)
+            repeat(2) { assertNull(sendOnce(store, radio, draft)) }
+            assertEquals(listOf("5550101" to 7, "5550102" to 7), radio.submissions)
+            val group = store.batch(draft.id)
+            assertEquals(2, group.size)
+            for (part in 0..1) {
+                store.recordSent(group.first().id, part, Activity.RESULT_OK)
+                store.recordSent(group.last().id, part, Activity.RESULT_CANCELED)
+            }
+            assertEquals(listOf(SendStatus.SENT, SendStatus.FAILED), store.batch(draft.id).map { it.status })
+            val scheduled = store.newDraft("5550103;5550104", "Later", 7)
+            assertTrue(store.schedule(scheduled, 100L))
+            repeat(2) { sendScheduled(store, radio, scheduled.id, 100L, 110L) }
+            assertEquals(listOf("5550103" to 7, "5550104" to 7), radio.submissions.drop(2))
+            assertEquals(listOf("9876543210"), smsRecipients("9876543210;+91 98765 43210", "IN"))
+        }
+    }
+
     @Test fun originalOutboxMigratesWithItsDraftAndSelectedSim() {
         app.openOrCreateDatabase("sms-outbox.db", Context.MODE_PRIVATE, null).use { db ->
             db.execSQL("""CREATE TABLE attempt(id TEXT PRIMARY KEY, recipient TEXT, body TEXT, sim INTEGER, parts INTEGER,
@@ -183,7 +204,7 @@ class SmsOutboxTest {
             assertTrue(store.schedule(future, now + 60_000))
             assertTrue(store.schedule(delayed, now - 30_000))
             assertTrue(store.schedule(overdue, tooLate))
-            assertTrue(store.claim(claimed, 1))
+            assertEquals(listOf(claimed), store.claimRecipients(claimed, listOf(claimed.recipient), 1, 0L))
             assertTrue(alarms.scheduledAlarms.isEmpty())
             restore()
             val operations = alarms.scheduledAlarms.map { it.operation }.toSet()
@@ -229,7 +250,7 @@ class SmsOutboxTest {
             repeat(100) { store.newDraft("5550102", "Other draft $it", 7) }
             repeat(10) { index ->
                 val attempt = store.newDraft("5550102", "Send $index", 7)
-                assertTrue(store.claim(attempt, 2))
+                assertEquals(listOf(attempt), store.claimRecipients(attempt, listOf(attempt.recipient), 2, 0L))
                 store.recordSent(attempt.id, 0, Activity.RESULT_OK)
                 store.recordSent(attempt.id, 1, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
             }
@@ -404,7 +425,7 @@ class SmsOutboxTest {
         SmsOutbox(app).use {
             val draft = it.newDraft("BANK-ID", "Hello", 7)
             assertNotNull(sendOnce(it, radio, draft))
-            assertNotNull(sendOnce(it, radio, draft.copy(recipient = "123;456")))
+            assertNotNull(sendOnce(it, radio, draft.copy(recipient = "123;BAD")))
             assertNotNull(sendOnce(it, radio, draft.copy(recipient = "123", body = "Edited just before send", sim = 8)))
             assertEquals("Edited just before send", it.read(draft.id)?.body)
             assertEquals(0, radio.inserted)

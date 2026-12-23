@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import dev.bytebaker.folio.MessagingActions
 import kotlinx.coroutines.flow.update
 
 // Recovery and alarm delivery apply the same maximum lateness, including after Doze or reboot.
@@ -42,7 +41,7 @@ internal fun restoreScheduledSms(context: Context) {
 }
 
 internal fun scheduleSms(context: Context, store: SmsOutbox, entry: ComposeEntry, due: Long): Boolean {
-    if (due <= System.currentTimeMillis() || !MessagingActions.canReply(entry.recipient) || entry.body.isBlank() ||
+    if (due <= System.currentTimeMillis() || smsRecipients(entry.recipient, store.country) == null || entry.body.isBlank() ||
         !DeviceRadio(context).available(entry.sim)) return false
     // Before the durable commit, a stray alarm has no authorization. After commit it is already armed.
     arm(context, entry.id, due)
@@ -79,7 +78,7 @@ class ScheduledSmsReceiver : BroadcastReceiver() {
                         if (store.read(id)?.due == due) arm(app, id, due)
                     } else {
                         sendScheduled(store, DeviceRadio(app), id, due, now)
-                        mirrorResult(app, store, id)
+                        mirrorSubmission(app, store, id)
                     }
                 }
             } catch (_: RuntimeException) {

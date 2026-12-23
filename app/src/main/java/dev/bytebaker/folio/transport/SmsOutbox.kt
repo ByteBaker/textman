@@ -6,6 +6,8 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
+import dev.bytebaker.folio.dialCountry
 import java.io.Closeable
 import java.util.UUID
 
@@ -22,13 +24,16 @@ internal data class ComposeEntry(val id: String, val recipient: String, val body
     val reportsRequested: Boolean = false)
 
 /** A tap claims a draft once. Missing modem acknowledgements never arm it for automatic retry. */
-internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DATABASE, null, 3), Closeable {
+internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBOX_DATABASE, null, 4), Closeable {
+    val country by lazy { app.dialCountry() }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE attempt(id TEXT PRIMARY KEY, recipient TEXT NOT NULL, body TEXT NOT NULL,
             sim INTEGER NOT NULL DEFAULT -1, parts INTEGER NOT NULL DEFAULT 0, provider_id INTEGER,
             local_failure INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0,
             needs_mirror INTEGER NOT NULL DEFAULT 0, scheduled_at INTEGER NOT NULL DEFAULT 0,
-            reports_requested INTEGER NOT NULL DEFAULT 0)""")
+            reports_requested INTEGER NOT NULL DEFAULT 0, batch_id TEXT)""")
+        db.execSQL("CREATE INDEX batch_members ON attempt(batch_id) WHERE batch_id IS NOT NULL")
         db.execSQL("""CREATE TABLE segment(attempt TEXT NOT NULL, part INTEGER NOT NULL, sent INTEGER,
             delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(attempt, part))""")
     }
@@ -39,6 +44,10 @@ internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DA
             db.execSQL("ALTER TABLE attempt ADD COLUMN reports_requested INTEGER NOT NULL DEFAULT 0")
             // Versions 1 and 2 requested a carrier report on every submitted part.
             db.execSQL("UPDATE attempt SET reports_requested=1 WHERE parts>0")
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE attempt ADD COLUMN batch_id TEXT")
+            db.execSQL("CREATE INDEX batch_members ON attempt(batch_id) WHERE batch_id IS NOT NULL")
         }
     }
 
@@ -86,26 +95,35 @@ internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DA
         }
     }
 
-    fun claim(entry: ComposeEntry, parts: Int, due: Long = 0L): Boolean {
-        require(parts in 1..255)
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            val changed = db.update("attempt", ContentValues().apply {
-                put("scheduled_at", 0L); put("started", System.currentTimeMillis()); put("parts", parts)
-                put("recipient", entry.recipient); put("body", entry.body); put("sim", entry.sim)
-                put("reports_requested", if (entry.reportsRequested) 1 else 0)
-            }, "id=? AND parts=0 AND local_failure=0 AND scheduled_at=?", arrayOf(entry.id, due.toString()))
-            if (changed != 1) return false
-            repeat(parts) { part ->
-                db.insertOrThrow("segment", null, ContentValues().apply { put("attempt", entry.id); put("part", part) })
+    // Reserve the entire recipient list before the first modem call. A second tap
+    // or a repeated alarm cannot submit any part of the same draft twice.
+    fun claimRecipients(message: ComposeEntry, numbers: List<String>, parts: Int, due: Long): List<ComposeEntry> {
+        require(parts in 1..255 && numbers.isNotEmpty())
+        return writableDatabase.transaction {
+            numbers.mapIndexed { index, number ->
+                val id = if (index == 0) message.id else UUID.randomUUID().toString()
+                val values = ContentValues().apply {
+                    put("id", id); put("recipient", number); put("body", message.body); put("sim", message.sim)
+                    put("scheduled_at", 0L); put("started", System.currentTimeMillis()); put("parts", parts)
+                    put("reports_requested", if (message.reportsRequested) 1 else 0)
+                    if (numbers.size > 1) put("batch_id", message.id)
+                }
+                if (index == 0) {
+                    val changed = update("attempt", values, "id=? AND parts=0 AND local_failure=0 AND scheduled_at=?",
+                        arrayOf(id, due.toString()))
+                    if (changed != 1) return@transaction emptyList()
+                } else insertOrThrow("attempt", null, values)
+                repeat(parts) { part ->
+                    insertOrThrow("segment", null, ContentValues().apply { put("attempt", id); put("part", part) })
+                }
+                message.copy(id = id, recipient = number)
             }
-            db.setTransactionSuccessful()
-            return true
-        } finally {
-            db.endTransaction()
         }
     }
+
+    fun batch(id: String): List<ComposeEntry> =
+        attemptRows("attempt", "WHERE a.batch_id=? GROUP BY a.id ORDER BY a.rowid", arrayOf(id))
+            .use { rows -> buildList { while (rows.moveToNext()) add(rows.entry()) } }
 
     fun providerRow(id: String, row: Long) {
         writableDatabase.update("attempt", ContentValues().apply { put("provider_id", row); put("recipient", ""); put("body", "") }, "id=?", arrayOf(id))

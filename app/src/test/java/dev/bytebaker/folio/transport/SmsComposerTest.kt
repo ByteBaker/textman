@@ -155,6 +155,14 @@ class SmsComposerTest {
             ui.onNode(hasSetTextAction()).performTextReplacement(number)
             ui.onRoot().performTouchInput { click(center) }
             ui.waitUntil(5_000) { ui.onAllNodesWithText("Mira Rao").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("To:").performClick()
+            ui.onNodeWithText("Mira Rao").assertIsDisplayed()
+            ui.onNode(hasSetTextAction() and isFocused()).performTextReplacement("5550108")
+            ui.onRoot().performTouchInput { click(center) }
+            ui.onNodeWithText("5550108").assertIsDisplayed()
+            ui.onNodeWithText("Mira Rao").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Remove 5550108").performClick()
+            ui.onNodeWithText("5550108").assertDoesNotExist()
             ui.onNodeWithText("Mira Rao").performClick()
             ui.onNode(hasSetTextAction() and isFocused()).assertTextContains(number)
             ui.onNodeWithText("Message...").performClick()
@@ -186,11 +194,44 @@ class SmsComposerTest {
             }
             ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Schedule SMS").fetchSemanticsNodes().isNotEmpty() }
             pick("Choose contact", "Example recipient", "5550101")
-            ui.waitUntil(10_000) { ui.onAllNodesWithText("5550101").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("Example recipient").fetchSemanticsNodes().isNotEmpty() }
             pick("Attach contact as text", "Example colleague", "5550102")
             ui.waitUntil(10_000) { ui.onAllNodesWithText("Example colleague\n5550102").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithText("5550101").assertIsDisplayed()
+            ui.onNodeWithText("Example recipient").assertIsDisplayed()
             SmsOutbox(app).use { assertTrue(it.recent().isEmpty()) }
+        }
+    }
+
+    @Test fun multiplePillsSurviveRotationAndSendToSeparateNumbers() {
+        shadowOf(app).grantPermissions(Manifest.permission.SEND_SMS)
+        shadowOf(app).denyPermissions(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_SMS)
+        ShadowSubscriptionManager.setDefaultSmsSubscriptionId(7)
+        val open = Intent(app, SmsComposeActivity::class.java).setData(Uri.parse("smsto:5550101"))
+            .putExtra("sms_body", "Two simulated recipients")
+        ActivityScenario.launch<SmsComposeActivity>(open).use { scenario ->
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("5550101").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("To:").performClick()
+            ui.onNode(hasSetTextAction() and isFocused()).performTextInput("5550102")
+            ui.onRoot().performTouchInput { click(center) }
+            ui.onNodeWithContentDescription("Remove 5550102").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Remove 5550101").assertIsDisplayed()
+            scenario.recreate()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("5550102").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("5550101").assertIsDisplayed()
+            ui.onNodeWithText("Separate SMS to 2 recipients").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Send SMS").performClick()
+            SmsOutbox(app).use { store ->
+                ui.waitUntil(10_000) { store.recent().size == 2 }
+                val sent = store.recent()
+                assertEquals(setOf("5550101", "5550102"), sent.map { it.recipient }.toSet())
+                assertTrue(sent.all { it.body == "Two simulated recipients" && it.sim == 7 })
+                store.recordSent(sent.last().id, 0, android.app.Activity.RESULT_OK)
+                store.recordSent(sent.first().id, 0, android.app.Activity.RESULT_CANCELED)
+                statusRevision.value++
+                ui.waitUntil(10_000) { ui.onAllNodesWithText("5550102 · Send failed").fetchSemanticsNodes().isNotEmpty() }
+                ui.onNodeWithText("5550101 · Sent").assertIsDisplayed()
+                ui.onNodeWithContentDescription("Send SMS").assertDoesNotExist()
+            }
         }
     }
 
