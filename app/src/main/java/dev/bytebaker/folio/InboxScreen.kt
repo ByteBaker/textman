@@ -12,6 +12,8 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
@@ -21,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyListState
@@ -59,6 +62,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -503,6 +507,8 @@ private fun FolderPager(pager: PagerState, model: InboxModel, stackTime: Boolean
         }
     }
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = preload,
+        flingBehavior = PagerDefaults.flingBehavior(state = pager,
+            snapAnimationSpec = spring(stiffness = Spring.StiffnessMedium, visibilityThreshold = 1f)),
         userScrollEnabled = swipeEnabled, verticalAlignment = Alignment.Top, key = { it }) { index ->
         val folder = messageFolders[index]
         val expected = remember(folder, filter.unread) { filter.forFolder(folder) }
@@ -695,23 +701,34 @@ private fun FolderTabs(pager: PagerState, model: InboxModel, select: (Int) -> Un
             }
         }
     }
-    LaunchedEffect(pager, startPadding, gap) {
-        snapshotFlow {
-            val stops = offsets ?: return@snapshotFlow null
-            val position = (pager.currentPage + pager.currentPageOffsetFraction)
-                .coerceIn(0f, stops.lastIndex.toFloat())
-            val first = position.toInt()
-            val next = (first + 1).coerceAtMost(stops.lastIndex)
-            val offset = stops[first] + (stops[next] - stops[first]) * (position - first)
-            offset.roundToInt() to pager.isScrollInProgress
-        }.collectLatest { frame ->
-            if (frame != null) {
-                val (offset, moving) = frame
-                if (moving) scroll.scrollTo(offset) else scroll.animateScrollTo(offset)
+    // During a gesture move the strip in placement, alongside the pager. Only commit the
+    // manual scroll position once the fling has settled, so the final frame cannot jump.
+    var tracking by remember { mutableStateOf(false) }
+    LaunchedEffect(pager, offsets) {
+        val stops = offsets ?: return@LaunchedEffect
+        if (scroll.maxValue == 0) return@LaunchedEffect
+        snapshotFlow { if (pager.isScrollInProgress) null else pager.currentPage }.collectLatest { page ->
+            when {
+                page == null -> tracking = true
+                tracking -> try {
+                    scroll.scrollTo(stops[page].roundToInt())
+                } finally {
+                    tracking = false
+                }
+                else -> scroll.animateScrollTo(stops[page].roundToInt())
             }
         }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup().testTag("Folder tabs")
+        .offset {
+            val stops = offsets
+            if (stops == null || !tracking) return@offset IntOffset.Zero
+            val position = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, stops.lastIndex.toFloat())
+            val first = position.toInt()
+            val next = (first + 1).coerceAtMost(stops.lastIndex)
+            val target = stops[first] + (stops[next] - stops[first]) * (position - first)
+            IntOffset(scroll.value - target.roundToInt(), 0)
+        }
         .padding(start = 16.dp, end = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((index, folder) in messageFolders.withIndex()) {
             val chosen = index == selectedPage

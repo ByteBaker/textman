@@ -956,9 +956,16 @@ class InboxTest {
         assertTrue("The page moved with the finger: $fraction", fraction in 0.18f..0.43f)
         assertEquals(displaced.right.value, neighbor.left.value, 1f)
         ui.onNodeWithText("River Bank").assertDoesNotExist()
-        list.performTouchInput {
-            moveTo(percentOffset(0.06f, 0.5f), delayMillis = 80)
-            up()
+        ui.mainClock.autoAdvance = false
+        try {
+            list.performTouchInput {
+                moveTo(percentOffset(0.06f, 0.5f), delayMillis = 80)
+                up()
+            }
+            ui.mainClock.advanceTimeBy(240)
+            assertEquals(start.left.value, transactions.getUnclippedBoundsInRoot().left.value, 1f)
+        } finally {
+            ui.mainClock.autoAdvance = true
         }
         shown("River Bank")
         ui.onNodeWithText("Transactions").assertIsSelected()
@@ -991,7 +998,12 @@ class InboxTest {
         ui.mainClock.advanceTimeByFrame()
         val duringStarred = starred.getUnclippedBoundsInRoot().right
         assertTrue("Starred should move left during the drag: $beforeStarred to $duringStarred", duringStarred < beforeStarred)
+        list.performTouchInput { moveTo(percentOffset(0.76f, 0.5f), delayMillis = 100) }
+        ui.mainClock.advanceTimeByFrame()
+        val reversed = starred.getUnclippedBoundsInRoot().right
+        assertTrue("Tabs should reverse with the finger before release", reversed > duringStarred && reversed <= beforeStarred)
         list.performTouchInput {
+            moveTo(percentOffset(0.5f, 0.5f), delayMillis = 80)
             moveTo(percentOffset(0.08f, 0.5f), delayMillis = 110)
             up()
         }

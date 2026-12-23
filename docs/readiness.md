@@ -31,9 +31,18 @@ The [build guide](build.md) covers installation, signing and the carrier checkli
 
 ## Historical measurements
 
-These benchmarks describe the builds named below. The earlier backup measurements predate XML export.
-
 These results describe the named builds, test data and devices. Earlier builds used the Folio name.
+
+### Folder swipes with Battery Saver, 24 December 2026
+
+On the Moto G45, Battery Saver limited rendering to 60 Hz. Each preview ran two sets of 20 swipes on the phone inbox. Eight alternated between Personal and Transactions, then twelve crossed all four folders and back. Each ADB swipe lasted 350 ms with a 330 ms pause.
+
+| Preview | Median swipe duration | Late frames | p95 frame time |
+| --- | ---: | ---: | ---: |
+| Before | 708 ms | 41 / 1,733 (2.37%) | 10–11 ms |
+| Faster settling and tabs following the page | 558 ms | 38 / 1,364 (2.79%) | 11 ms |
+
+The duration uses the first and last intended display times in each complete swipe retained by Android’s `gfxinfo framestats` buffer (8 before, 12 after). Late frames cover all 40 swipes per build. The shorter animation finished sooner, but the rate of missed deadlines did not improve. The first moving frame still sometimes ran late.
 
 ### Folder swipes and the local inbox, 17 December 2026
 
