@@ -60,6 +60,7 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val dark = colors.isDarkPalette
+    val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
     val textOffset = LocalMessageTextSize.current.offset
     fun back() {
         when {
@@ -69,7 +70,7 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
         }
     }
     BackHandler(onBack = ::back)
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = if (modern) 60.dp else 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = ::back) {
             if (selected.isEmpty()) Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to inbox")
             else Icon(Icons.Default.Close, "Cancel selection")
@@ -235,7 +236,11 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
                         Surface(
                             modifier = Modifier.widthIn(max = bubbleWidth).semantics { semanticsSelected = isSelected }
                                 .combinedClickable(onClick = ::tap, onLongClickLabel = "Select message", onLongClick = ::select),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = if (modern) RoundedCornerShape(
+                                topStart = 17.dp, topEnd = 17.dp,
+                                bottomStart = if (sms.outgoing) 17.dp else 5.dp,
+                                bottomEnd = if (sms.outgoing) 5.dp else 17.dp,
+                            ) else RoundedCornerShape(12.dp),
                             color = bubble.background,
                             contentColor = bubble.body,
                         ) {
@@ -250,6 +255,7 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
                                     if (sms.starred) Icon(Icons.Filled.Star, "Starred message", Modifier.size(14.dp))
                                     Text(DateUtils.formatDateTime(context, sms.time, DateUtils.FORMAT_SHOW_TIME),
                                         Modifier.padding(top = 2.dp), fontSize = 12.sp, color = bubble.timestamp)
+                                    if (sms.outgoing && model.source == InboxSource.PHONE) SmsReceiptLabel(sms.id)
                                 }
                             }
                         }

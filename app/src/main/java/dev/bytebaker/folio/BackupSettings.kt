@@ -18,9 +18,11 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private fun BackupInfo.messageCount(): String = "$count " + if (count == 1) "message" else "messages"
+
 private fun BackupInfo.label(): String {
     val time = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(created))
-    return "$time · $count " + if (count == 1) "message" else "messages"
+    return "$time · ${messageCount()}"
 }
 
 @Composable
@@ -63,7 +65,7 @@ internal fun BackupSettings(model: InboxModel, openFile: () -> Unit, onClose: ()
     }
 
     fun review(uri: Uri?) {
-        runTask("Choose a complete TextMan backup file. This file could not be verified.") {
+        runTask("Couldn’t open the backup. Choose a TextMan or SMS Backup & Restore file.") {
             pending = store.preview(uri)
         }
     }
@@ -134,7 +136,7 @@ internal fun BackupSettings(model: InboxModel, openFile: () -> Unit, onClose: ()
             title = { Text("Restore to this phone?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(preview.info.label())
+                    Text(if (preview.xml) "${preview.info.messageCount()} from XML" else preview.info.label())
                     Text("TextMan will add missing SMS to the phone inbox. Existing messages will stay in place.")
                     if (!canWrite) {
                         Text("To restore messages, choose TextMan as your default SMS app. It will receive new SMS.")

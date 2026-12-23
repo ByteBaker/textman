@@ -2,6 +2,7 @@ package dev.bytebaker.folio
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.pm.PackageManager
 import android.provider.Settings
@@ -62,6 +63,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 import uniffi.organizer.openGroupedPhoneInbox
 import uniffi.organizer.openPhoneInbox
 import dev.bytebaker.folio.transport.MarkNotifiedSmsReadReceiver
+import dev.bytebaker.folio.transport.OtpArrival
+import dev.bytebaker.folio.transport.PrivateMessageNotifications
 import dev.bytebaker.folio.transport.SmsArrival
 import dev.bytebaker.folio.transport.markNotifiedSmsRead
 import dev.bytebaker.folio.transport.smsNoticeIntent
@@ -610,7 +613,7 @@ class InboxTest {
         ui.onNodeWithContentDescription("Back to inbox").performClick()
         shown(number)
         ui.onNodeWithContentDescription("Search Messages").performClick()
-        ui.onNode(hasSetTextAction()).performTextInput("rendezvous")
+        ui.onNode(hasSetTextAction()).performTextInput("library rendezvouz")
         shown(older)
         ui.onNodeWithText(older).performClick()
         shown(older)
@@ -1545,6 +1548,39 @@ class InboxTest {
         assertTrue(PhoneSmsStore(app).read().single { it.id == 8L }.unread)
         shown("Mira")
         shown("Dev")
+    }
+
+    @Test
+    fun tappingOtpFromSettingsOpensItsMessageAndClearsOnlyThatAlert() {
+        val app = ui.activity.application
+        val store = SyntheticSmsProvider()
+        fixture = store
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        val chat = SmsArrival(1, 1, "Mira", "Reply after dinner")
+        val code = SmsArrival(2, 2, "Mira", "OTP: 004281")
+        val other = SmsArrival(3, 3, "Dev", "Leave me unread")
+        for (sms in listOf(chat, code, other)) {
+            store.add(sms.id, sms.address, sms.body, sms.received, Sms.MESSAGE_TYPE_INBOX, 0)
+        }
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        shown("Dev")
+        option("Settings")
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PrivateMessageNotifications.post(app, OtpArrival(code, "004281"))
+        PrivateMessageNotifications.post(app, sms = other)
+
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val otp = manager.activeNotifications.single { it.id == PrivateMessageNotifications.OTP_ID }.notification
+        val launch = shadowOf(otp.contentIntent).savedIntent
+        ui.runOnIdle {
+            ReflectionHelpers.callInstanceMethod<Unit>(ui.activity, "onNewIntent",
+                ReflectionHelpers.ClassParameter.from(Intent::class.java, launch))
+        }
+        shown("OTP: 004281")
+        ui.onNodeWithText("Reply after dinner").assertDoesNotExist()
+        ui.waitUntil(5_000) { manager.activeNotifications.none { it.id == PrivateMessageNotifications.OTP_ID } }
+        assertEquals(PrivateMessageNotifications.senderTag(app, other.address), manager.activeNotifications.single().tag)
     }
 
     @Test

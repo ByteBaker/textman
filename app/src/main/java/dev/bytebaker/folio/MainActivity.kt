@@ -18,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.doOnPreDraw
 import androidx.activity.viewModels
 import androidx.lifecycle.ViewModelProvider
+import dev.bytebaker.folio.transport.noticeInboxComponent
 import dev.bytebaker.folio.transport.restoreScheduledSms
 
 class MainActivity : ComponentActivity() {
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) openNotifiedMessage(intent)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         offerContactAccess = !contactPreferences.getBoolean("requested", false) && !contactPreferences.getBoolean("offer_dismissed", false)
         contacts = ContactDirectory(applicationContext, model::contactSearchAccess)
@@ -69,6 +71,18 @@ class MainActivity : ComponentActivity() {
                     (model.rows.isNotEmpty() || !model.loadingHistory))
             }
             CompositionLocalProvider(LocalContacts provides contacts) { Folio(model, appearance, this) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openNotifiedMessage(intent)
+    }
+
+    private fun openNotifiedMessage(intent: Intent) {
+        // Only the private alias issued as a notification PendingIntent may supply an anchor.
+        if (intent.component?.className == noticeInboxComponent(this)) {
+            intent.data?.let(model::followNotifiedMessage)
         }
     }
 

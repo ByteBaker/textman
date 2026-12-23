@@ -21,7 +21,8 @@ See the phone measurements in the [readiness report](readiness.md). Before incre
 measure peak memory, cold launch, opening a large thread and rapid typing on a
 low-memory phone. Search scans for matches in Rust and returns a bounded page of
 sender and message hits. A thread view still returns its full filtered history.
-Measure the large-thread case on the same fixture before changing that path.
+Message search ranks exact phrases above separate words and then single typos.
+Typo matching applies to one English word of at least five letters. Numbers stay literal.
 
 ## Inbox and thread layout
 
@@ -36,7 +37,12 @@ The Messages toolbar has search and overflow above a scrollable strip of
 folder controls. A 40 dp sender avatar leads each row. The pencil sits at
 the bottom right. Horizontal swipes move between folders.
 
-The folder pager follows horizontal drags and publishes the selected filter when it settles. Each page owns its scroll position. After the first viewport draws, the pager prepares the other three lazy lists over successive frames. This keeps a drag from repeatedly creating the next list. Inactive pages hide their content from accessibility. Enabling row actions turns off horizontal paging so one drag can trigger only one action.
+Classic and Modern share inbox navigation, filters and conversation actions.
+Modern uses tonal surfaces, a distinct unread treatment and names for recognized
+business senders. Setup reuses Settings controls and previews appearance and
+privacy choices. Upgrades keep Classic until the user chooses Modern.
+
+The folder pager follows horizontal drags and publishes the selected filter when it settles. Each page owns its scroll position. After the first viewport draws, the pager prepares the other three lazy lists over successive frames. This keeps a drag from repeatedly creating the next list. Inactive pages hide their content from accessibility.
 
 ## How a message reaches the screen
 
@@ -93,9 +99,23 @@ while another app is the default messenger. [Android SMS access rules](https://d
 
 TextMan streams received and sent SMS into a versioned private file. It verifies the size, record types, UTF-8 and SHA-256 checksum before replacing the last good copy with an atomic move. The checksum detects corruption. The file is unencrypted. Each share grants temporary read access to a distinct copy under a dedicated cache path. The next visit removes shared and staged files older than a day. [Android FileProvider](https://developer.android.com/reference/androidx/core/content/FileProvider) · [Android Sharesheet](https://developer.android.com/training/sharing/send)
 
+**Restore from file** accepts TextMan backups and SMS Backup & Restore XML.
+TextMan converts validated XML to a temporary local backup, keeping incoming
+and sent SMS, their dates and read and locked flags. **Open SMS backup (XML)**
+opens a temporary view without writing to the phone.
+
 Restore stages the selected file once and validates it before confirmation. It matches sender, body, direction and both provider timestamps, consuming matching read and lock flags first. This preserves repeated identical SMS without duplicating messages whose flags changed. Only a confirmed restore with the SMS role may insert inbox or sent rows. It checks the role between inserts and reports partial results for retry.
 
 ## Platform messaging
+
+Each sender has separate message and OTP alerts. Hidden previews share one
+slot per sender. Tapping an alert opens the corresponding text after TextMan
+checks its identity. Delete posts an eight-second Undo action and keeps the
+original SMS intact during that window. The worker checks the role, row,
+contents and lock state again before asking Android to delete it.
+
+Carrier delivery reports are off by default. When enabled, TextMan requests a
+report per SMS part. A confirmed delivery for every part changes Sent to Delivered.
 
 All app variants use Android's SMS APIs and a private
 SQLite outbox for draft and callback state. Fossify uses the platform SMS

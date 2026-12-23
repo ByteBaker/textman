@@ -194,4 +194,67 @@ class SmsBackupTest {
             assertArrayEquals(original, file.readBytes())
         }
     }
+
+    @Test fun settingsImportsStandardXmlAfterConfirmationAndCanRepeatWithoutDuplicates() {
+        val app = ui.activity.application
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <smses count="4">
+                <sms address="Shop" date="600" date_sent="530" type="1" read="0" locked="1" body="Tea &amp; coffee&#10;Thank you"/>
+                <sms address="Shop" date="600" date_sent="530" type="1" read="0" locked="1" body="Tea &amp; coffee&#10;Thank you"/>
+                <sms address="Shop" date="700" type="2" read="1" body="Thanks"/>
+                <mms><parts><part ct="image/jpeg"/></parts></mms>
+            </smses>
+        """.trimIndent()
+        val uri = Uri.parse("content://files/messages.xml")
+        val resolver = shadowOf(app.contentResolver)
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Shop", "Tea & coffee\nThank you", 600, Sms.MESSAGE_TYPE_INBOX, 1, sent = 530)
+            visible("Allow SMS access")
+            shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+            shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+            ui.onNodeWithText("Allow SMS access").performClick()
+            visible("Shop")
+            ui.onNodeWithContentDescription("More options").performClick()
+            ui.onNodeWithText("Settings").performClick()
+            ui.onNodeWithText("Backup & restore").performClick()
+            visible("No backup yet")
+
+            fun selectFile(contents: String) {
+                resolver.registerInputStream(uri, ByteArrayInputStream(contents.toByteArray()))
+                ui.onNodeWithText("Restore from file").performClick()
+                ui.runOnIdle {
+                    val activity = shadowOf(ui.activity)
+                    val picker = activity.nextStartedActivityForResult.intent
+                    assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.action)
+                    activity.receiveResult(picker, Activity.RESULT_OK, Intent().setData(uri))
+                }
+            }
+
+            selectFile(xml.substringBeforeLast("</smses>"))
+            visible("Couldn’t open the backup.")
+            assertEquals(1, PhoneSmsStore(app).read().size)
+            selectFile(xml)
+            visible("3 messages from XML")
+            assertEquals(1, PhoneSmsStore(app).read().size)
+            ui.onNodeWithText("Restore").performClick()
+            visible("2 restored · 1 already present · 0 remaining")
+            val rows = PhoneSmsStore(app).read()
+            val restored = rows.single { it.unread }
+            assertEquals("Tea & coffee\nThank you", restored.body)
+            assertEquals(600L, restored.time)
+            assertEquals("Thanks", rows.single { it.outgoing }.body)
+            provider.query(Sms.CONTENT_URI, arrayOf(Sms.LOCKED, Sms.DATE_SENT, Sms.SEEN), "_id = ?",
+                arrayOf(restored.id.toString()), null).use {
+                assertTrue(it.moveToNext())
+                assertEquals(listOf(1, 530, 1), (0..2).map(it::getInt))
+            }
+            selectFile(xml)
+            visible("3 messages from XML")
+            ui.onNodeWithText("Restore").performClick()
+            visible("0 restored · 3 already present · 0 remaining")
+            assertEquals(3, PhoneSmsStore(app).read().size)
+        }
+    }
 }

@@ -14,6 +14,8 @@ import android.os.Looper
 import android.provider.BaseColumns
 import android.provider.Telephony.MmsSms
 import android.provider.Telephony.Sms
+import dev.bytebaker.folio.transport.PrivateMessageNotifications
+import dev.bytebaker.folio.transport.SmsArrival
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -41,8 +43,8 @@ internal class PhoneSmsStore(context: Context) {
             checkNotNull(scan(cursor, true, null, null))
         }
 
-    fun readUnlockedIncomingThrough(cutoff: Long): List<PhoneSms> =
-        query(BaseColumns._ID, null, cutoff).use { cursor ->
+    fun readUnlockedIncomingThrough(cutoff: Long, since: Long): List<PhoneSms> =
+        query(BaseColumns._ID, null, cutoff, since).use { cursor ->
             checkNotNull(scan(cursor, true, null, null))
         }
 
@@ -60,7 +62,12 @@ internal class PhoneSmsStore(context: Context) {
                 } catch (_: RuntimeException) {
                     break
                 }
-                if (count == 1) deleted++
+                if (count == 1) {
+                    deleted++
+                    if (!sms.outgoing) runCatching {
+                        PrivateMessageNotifications.dismiss(app, SmsArrival(sms.id, sms.time, sms.address, sms.body))
+                    }
+                }
                 if (count !in 0..1) break
             }
             deleted
@@ -94,13 +101,14 @@ internal class PhoneSmsStore(context: Context) {
         Snapshot(Signature(header, changed.finish()), messages)
     }
 
-    private fun query(order: String, cancellation: CancellationSignal?, cutoff: Long? = null): Cursor {
+    private fun query(order: String, cancellation: CancellationSignal?, cutoff: Long? = null, since: Long = 0): Cursor {
         val columns = arrayOf(BaseColumns._ID, Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.TYPE, Sms.READ)
         val inbox = Sms.MESSAGE_TYPE_INBOX.toString()
         val (selection, args) = if (cutoff == null) {
             "${Sms.TYPE} IN (?, ?)" to arrayOf(inbox, Sms.MESSAGE_TYPE_SENT.toString())
         } else {
-            "${Sms.TYPE} = ? AND ${Sms.DATE} <= ? AND ${Sms.LOCKED} = 0" to arrayOf(inbox, cutoff.toString())
+            "${Sms.TYPE} = ? AND ${Sms.DATE} <= ? AND ${Sms.DATE} >= ? AND ${Sms.LOCKED} = 0" to
+                arrayOf(inbox, cutoff.toString(), since.toString())
         }
         return checkNotNull(resolver.query(Sms.CONTENT_URI, columns, selection, args, order, cancellation)) {
             "SMS storage is unavailable"

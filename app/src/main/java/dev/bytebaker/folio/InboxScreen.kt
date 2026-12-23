@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -89,11 +90,18 @@ val Category.label get() = name.lowercase().replaceFirstChar { it.uppercase() }
 @Composable
 internal fun Folio(model: InboxModel, appearance: AppearanceStore, activity: Activity) {
     var settings by rememberSaveable(stateSaver = settingsPageSaver) { mutableStateOf<SettingsPage?>(null) }
+    val setup = remember(activity) { FirstRunSetup(activity) }
     var backupRequest by rememberSaveable { mutableIntStateOf(0) }
     val inboxState = key(model.source, if (model.source == InboxSource.BACKUP) backupRequest else 0) {
         rememberSaveableStateHolder()
     }
     var searchOrigin by remember(model.source, backupRequest) { mutableStateOf<Filters?>(null) }
+    LaunchedEffect(model.notificationOpenRevision) {
+        if (model.notificationOpenRevision != 0L) {
+            settings = null
+            searchOrigin = null
+        }
+    }
     LaunchedEffect(model.filters.mailbox, model.archiveLock.enabled) {
         if (searchOrigin?.mailbox == Mailbox.ARCHIVE && model.archiveLock.enabled && model.filters.mailbox != Mailbox.ARCHIVE) {
             searchOrigin = null
@@ -141,8 +149,17 @@ internal fun Folio(model: InboxModel, appearance: AppearanceStore, activity: Act
                         SmsCleanupReview(model, otpOnly = page == SettingsPage.OTP_REVIEW) { settings = SettingsPage.INBOX_CLEANUP }
                     page != null -> OrganizerSettings(
                         if (page == SettingsPage.OTP_REVIEW || page == SettingsPage.BUSINESS_REVIEW) SettingsPage.INBOX_CLEANUP else page,
-                        appearance, model, ::openFile, onPage = { settings = it })
+                        appearance, model, ::openFile, onSetup = {
+                            setup.begin()
+                            settings = null
+                        }, onPage = { next ->
+                            settings = if (setup.step != null &&
+                                (next == SettingsPage.ROOT || page == SettingsPage.PREVIEW_SENDERS && next == SettingsPage.PRIVACY)
+                            ) null else next
+                        })
                     conversation != null -> ThreadScreen(model, conversation)
+                    setup.step != null && model.source != InboxSource.BACKUP ->
+                        FirstRunSetupScreen(setup, appearance, model, onPage = { settings = it })
                     else -> inboxState.SaveableStateProvider("inbox") { InboxScreen(model, ::usePhone, ::openFile,
                         searchOrigin = searchOrigin, setSearchOrigin = { searchOrigin = it },
                         needsSettings = permissionDenied && !activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS),
@@ -195,6 +212,7 @@ private fun InboxScreen(model: InboxModel,
     }
     BackHandler(selected.isNotEmpty() || searching || global) { closePage() }
     val colors = MaterialTheme.colorScheme
+    val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
     val context = LocalContext.current
     val host = LocalActivity.current as? MainActivity
     val contactsAllowed = LocalContacts.current?.allowed == true
@@ -222,7 +240,7 @@ private fun InboxScreen(model: InboxModel,
     }
     Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = if (global || searching || selected.isNotEmpty()) 0.dp else 16.dp,
-            end = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            end = 4.dp).heightIn(min = if (modern) 60.dp else 56.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
                 selected.isNotEmpty() -> {
                     IconButton(onClick = ::closePage) { Icon(Icons.Default.Close, "Cancel selection") }
@@ -266,7 +284,8 @@ private fun InboxScreen(model: InboxModel,
                         else -> "Messages"
                     }
                     if (setup) Spacer(Modifier.weight(1f))
-                    else Text(title, Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Medium)
+                    else Text(title, Modifier.weight(1f), fontSize = if (modern) 32.sp else 28.sp,
+                        fontWeight = if (modern) FontWeight.Bold else FontWeight.Medium)
                     if (!setup) IconButton(onClick = { setSearchOrigin(filter) }) { Icon(Icons.Default.Search, "Search Messages") }
                 }
             }
@@ -388,7 +407,7 @@ private fun InboxScreen(model: InboxModel,
                 FloatingActionButton(onClick = { if (!MessagingActions.compose(context))
                     Toast.makeText(context, "Couldn’t open the message editor", Toast.LENGTH_SHORT).show() },
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 16.dp).size(composeButtonSize),
-                    shape = CircleShape,
+                    shape = if (modern) MaterialTheme.shapes.large else CircleShape,
                     containerColor = if (dark) colors.primaryContainer else colors.primary,
                     contentColor = if (dark) colors.onPrimaryContainer else colors.onPrimary,
                 ) { Icon(Icons.Default.Edit, "New message", Modifier.size(24.dp)) }
@@ -554,10 +573,19 @@ private fun EmptyFolder(category: Category?, clear: (() -> Unit)? = null) {
 @Composable
 private fun Preview(row: InboxRow, stackTime: Boolean, selected: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().background(if (selected) colors.primaryContainer else colors.surface)
+    val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
+    val frame = if (modern) Modifier.padding(horizontal = 8.dp, vertical = 1.dp).clip(MaterialTheme.shapes.medium)
+        else Modifier
+    val background = when {
+        selected -> colors.primaryContainer
+        modern && row.unread -> colors.surfaceContainerLow
+        else -> colors.surface
+    }
+    Column(Modifier.fillMaxWidth().then(frame).background(background)
         .combinedClickable(onClick = onClick, onLongClickLabel = "Select conversation", onLongClick = onLongClick)
-        .padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 79.dp).padding(top = 16.dp, bottom = 13.dp)) {
+        .padding(horizontal = if (modern) 8.dp else 16.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (modern) 72.dp else 79.dp)
+            .padding(top = if (modern) 13.dp else 16.dp, bottom = if (modern) 11.dp else 13.dp)) {
             val contact = rememberContact(row.address)
             SenderAvatar(row.address, selected, contact, onSelect = onLongClick)
             Spacer(Modifier.width(8.dp))
@@ -578,7 +606,7 @@ private fun Preview(row: InboxRow, stackTime: Boolean, selected: Boolean, onLong
                 if (stackTime) PreviewTime(row, selected)
             }
         }
-        HorizontalDivider(Modifier.padding(start = 48.dp), color = colors.outlineVariant)
+        if (!modern || !row.unread) HorizontalDivider(Modifier.padding(start = 48.dp), color = colors.outlineVariant)
     }
 }
 
@@ -619,23 +647,28 @@ private fun PreviewTime(row: InboxRow, selected: Boolean = false) {
 @Composable
 internal fun SenderAvatar(address: String, selected: Boolean = false, contact: ContactBadge? = null, onSelect: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
-    val avatarText = remember(address, contact?.name) {
+    val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
+    val shape = if (modern) RoundedCornerShape(13.dp) else CircleShape
+    val sender = contact?.name ?: (if (modern) knownBusinessSenderName(address) else null) ?: address
+    val avatarText = remember(address, sender) {
         if (contact?.name == null && MessagingActions.canReply(address)) "#"
-        else (contact?.name ?: address).split(' ', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase()
+        else sender.split(' ', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.uppercase()
     }
     val action = if (onSelect == null) Modifier else {
-        val sender = contact?.name ?: address
         val label = contact?.numberLabel?.let { " | $it" }.orEmpty()
-        Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onSelect).semantics {
+        Modifier.clip(shape).clickable(role = Role.Button, onClick = onSelect).semantics {
             contentDescription = (if (selected) "Deselect " else "Select ") + sender + label
         }
     }
-    Box(Modifier.size(40.dp).background(if (selected) colors.primary else colors.primaryContainer, CircleShape).then(action),
+    Box(Modifier.size(40.dp).background(if (selected) colors.primary else colors.primaryContainer, shape).then(action),
         contentAlignment = Alignment.Center) {
         Box(Modifier.clearAndSetSemantics { }) {
             if (selected) Icon(Icons.Default.Check, null, tint = colors.onPrimary)
             else if (contact?.photo != null) androidx.compose.foundation.Image(contact.photo.asImageBitmap(), null,
-                Modifier.fillMaxSize().clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                Modifier.fillMaxSize().clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else if (LocalSenderLogos.current) SenderLogo(address) {
+                Text(avatarText, color = colors.onPrimaryContainer, fontSize = 16.sp)
+            }
             else Text(avatarText, color = colors.onPrimaryContainer, fontSize = 16.sp)
         }
     }
@@ -648,8 +681,10 @@ private fun FolderTabs(pager: PagerState, model: InboxModel, select: (Int) -> Un
     val selectedPage = pager.currentPage
     val colors = MaterialTheme.colorScheme
     val dark = colors.isDarkPalette
-    val activeBackground = if (dark) colors.primaryContainer else colors.primary
-    val activeInk = if (dark) colors.onPrimaryContainer else colors.onPrimary
+    val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
+    val shape = if (modern) MaterialTheme.shapes.medium else CircleShape
+    val activeBackground = if (dark || modern) colors.primaryContainer else colors.primary
+    val activeInk = if (dark || modern) colors.onPrimaryContainer else colors.onPrimary
     val scroll = rememberScrollState()
     val widths = remember { mutableStateListOf<Int>().apply { repeat(messageFolders.size) { add(0) } } }
     val density = LocalDensity.current
@@ -700,9 +735,9 @@ private fun FolderTabs(pager: PagerState, model: InboxModel, select: (Int) -> Un
             val ink = if (chosen) activeInk else colors.onSurfaceVariant
             Box(Modifier.onSizeChanged { widths[index] = it.width }.selectable(chosen, role = Role.Tab) {
                 select(index)
-            }.heightIn(min = 53.dp), contentAlignment = Alignment.Center) {
-                Row(Modifier.clip(CircleShape).background(if (chosen) activeBackground else colors.surface)
-                    .then(if (chosen) Modifier else Modifier.border(1.dp, colors.outlineVariant, CircleShape))
+            }.heightIn(min = if (modern) 50.dp else 53.dp), contentAlignment = Alignment.Center) {
+                Row(Modifier.clip(shape).background(if (chosen) activeBackground else colors.surface)
+                    .then(if (chosen || modern) Modifier else Modifier.border(1.dp, colors.outlineVariant, shape))
                     .padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text(folder?.label ?: "Starred", color = ink, fontSize = 15.sp, lineHeight = 21.sp, letterSpacing = 0.sp)
                     if (dot) Spacer(Modifier.size(6.dp).background(if (chosen) activeInk else colors.primary, CircleShape))

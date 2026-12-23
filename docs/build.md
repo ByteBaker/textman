@@ -115,11 +115,13 @@ use Robolectric, the host Rust library, synthetic providers and file picker
 results. Each suite should pass, lint should report zero errors and the build
 should produce the three APKs under `app/build/outputs/apk/`.
 
-The UI tests render the README screenshots in `app/build/reports/folio-screens/`
+The UI tests render source screens in `app/build/reports/folio-screens/`
 using a 390 dp test phone and synthetic messages. A separate dark-mode check
 uses a 320 dp phone with 150% text. The folder strip should scroll and
 conversation controls should remain reachable. Long-press a test message to
-expose its star action.
+expose its star action. The [store graphics](store/) pair these captures with
+headlines in 1080 × 1920 JPEGs. The fixtures live in `ModernAppearanceTest`,
+`OtpReviewScreenTest`, `InboxTest` and `SmsBackupTest`.
 
 Gradle runs [build-native.sh](../scripts/build-native.sh) before Android
 compilation. It builds the host Rust library, generates matching Kotlin
@@ -205,7 +207,8 @@ adb install -r app/build/outputs/apk/transport/app-transport.apk
 2. Use **New message**, check the recipient and select the test SIM. Close and
    reopen the draft before sending. At the receiving phone, check the exact
    text and originating number. Repeat with a second SIM and multipart text.
-   Check that one local SMS appears per attempt. An absent delivery report
+   Check that one local SMS appears per attempt. Confirm **Settings → Sending →
+   Delivery reports** starts off. Enable it and repeat. An absent delivery report
    must never show as delivered. An unknown attempt must survive process
    restart and require a deliberate new send. On Android 14, schedule a future
    test SMS, force-stop TextMan and reopen it. Its alarm should be restored for
@@ -215,12 +218,16 @@ adb install -r app/build/outputs/apk/transport/app-transport.apk
    A promotional SMS must be stored silently.
    Save the test sender as a contact and grant TextMan Contacts access. A regular
    alert should show the saved name and preview. **Mark as read** should update
-   the SMS provider. **Delete** should ask for confirmation. With the phone
+   the SMS provider. Tap **Delete** then **Undo** within eight seconds. The SMS
+   should remain. Repeat without Undo and verify only that row disappears.
+   Tap a second sender’s alert and verify it opens the matching text. With the phone
    unlocked and another app open, receive a test OTP. The **OTP alerts**
    notification category should pop up with the sender, code, **Copy** and
    **Delete** when Android allows pop-ups. In the expanded shade, check that the
    full message appears without the separate code line. Copy should preserve
-   leading zeros and Delete should remove only that OTP without a prompt.
+   leading zeros. Verify that Delete offers the same Undo window for OTPs.
+   A missed-call SMS with a recognized format should show the saved name or
+   caller number and the call time. Expanding it should reveal the original SMS.
    Enable lock-screen notifications and hide sensitive previews in Android
    settings. With the phone locked, a test OTP should show **New message**.
    Unlock the phone to see the code and actions. Denying notification permission
@@ -232,7 +239,8 @@ adb install -r app/build/outputs/apk/transport/app-transport.apk
    The deleted row should disappear while the neighboring rows stay in place.
    Verify the starred and archived messages still exist in a second SMS app.
    In a disposable inbox, enable a cutoff and verify that automatic cleanup only
-   deletes eligible standalone codes at that age.
+   deletes eligible standalone codes once they reach that age. Android can delay
+   the scheduled job. With **New OTPs only** enabled, earlier codes should remain.
 5. In a disposable inbox, add a JioMart text and a Jio Payments Bank text with
    different carrier prefixes and letter case, a text from another business, and
    a text from a phone number. Open **Settings → Inbox Cleanup → Clean up other

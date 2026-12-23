@@ -258,7 +258,9 @@ internal fun ContactTitle(address: String, contact: ContactBadge?, modifier: Mod
     fontWeight: FontWeight? = null, fontSize: TextUnit = TextUnit.Unspecified, lineHeight: TextUnit = TextUnit.Unspecified,
     color: Color = Color.Unspecified,
 ) {
-    val name = contact?.name ?: address
+    val name = contact?.name ?: if (LocalInterfaceStyle.current == InterfaceStyle.MODERN) {
+        knownBusinessSenderName(address) ?: address
+    } else address
     val label = contact?.numberLabel
     if (label == null) {
         Text(name, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,

@@ -23,8 +23,6 @@
         </provider>
         <activity android:name=".transport.CopyOtpActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <activity android:name=".transport.DeleteNotifiedSmsActivity" android:exported="false"
-            android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".transport.SmsComposeActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -48,6 +46,7 @@
             </intent-filter>
         </service>
         <service android:name=".transport.IncomingSmsRetryService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".transport.FinishNoticeDeletesJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".OtpCleanupJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".transport.IncomingSmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
@@ -66,7 +65,7 @@
         </receiver>
         <receiver android:name=".transport.SmsStatusReceiver" android:exported="false" />
         <receiver android:name=".transport.MarkNotifiedSmsReadReceiver" android:exported="false" />
-        <receiver android:name=".transport.DeleteNotifiedOtpReceiver" android:exported="false" />
+        <receiver android:name=".transport.DeleteNotifiedSmsReceiver" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -76,5 +75,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity-alias android:name="${applicationId}.NoticeInbox" android:targetActivity=".MainActivity" android:exported="false" />
     </application>
 </manifest>

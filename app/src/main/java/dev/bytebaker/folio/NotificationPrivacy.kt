@@ -83,7 +83,7 @@ internal class NotificationPrivacy(private val context: Context) {
 }
 
 @Composable
-internal fun NotificationPrivacySettings(openSenders: () -> Unit) {
+internal fun NotificationPrivacySettings(showPreview: Boolean, openSenders: () -> Unit) {
     val context = LocalContext.current
     val privacy = remember(context) { NotificationPrivacy(context.applicationContext) }
     var silent by remember { mutableStateOf(privacy.silent) }
@@ -95,6 +95,23 @@ internal fun NotificationPrivacySettings(openSenders: () -> Unit) {
     }
     ListItem(headlineContent = { Text("Notification previews") }, supportingContent = { Text(audience.label) },
         modifier = Modifier.clickable(role = Role.Button) { choosing = true })
+    if (showPreview) {
+        Surface(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Notification preview", style = MaterialTheme.typography.labelLarge)
+                Text(when {
+                    silent -> "Notifications off"
+                    audience == PreviewAudience.NOBODY -> "Cedar Couriers · Open inbox to see"
+                    audience == PreviewAudience.EXCEPT -> "Selected contacts · Open inbox to see"
+                    else -> "Cedar Couriers · Your parcel is out for delivery"
+                }, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
     if (audience == PreviewAudience.EXCEPT) SettingsLink("Hidden senders", action = openSenders)
     if (choosing) AlertDialog(onDismissRequest = { choosing = false },
         title = { Text("Show previews for") }, text = {

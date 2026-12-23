@@ -6,6 +6,7 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.job.JobScheduler
 import android.app.role.RoleManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -21,33 +22,26 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Looper
 import android.provider.ContactsContract
+import android.provider.Settings
 import android.provider.Telephony.Sms
 import android.telephony.SubscriptionManager
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.test.core.app.ActivityScenario
-import dev.bytebaker.folio.AppearanceStore
 import dev.bytebaker.folio.ContactProvider
 import dev.bytebaker.folio.NotificationPrivacy
 import dev.bytebaker.folio.PreviewAudience
 import dev.bytebaker.folio.Person
 import dev.bytebaker.folio.R
-import dev.bytebaker.folio.ThemeMode
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -55,17 +49,20 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowNotificationManager
 import uniffi.organizer.Mailbox
 import uniffi.organizer.PhoneSms
+import uniffi.organizer.arrivalNotice
 import uniffi.organizer.openPhoneInbox
 
 @RunWith(RobolectricTestRunner::class)
 // Delivery is invoked directly, with no startup worker competing for the test provider or role.
 @Config(sdk = [34], application = Application::class)
 class IncomingSmsTest {
-    @get:Rule val ui = createEmptyComposeRule()
-
     private val app: Application = RuntimeEnvironment.getApplication()
+
+    private fun ShadowNotificationManager.message(id: Int, sender: String = "+1234"): Notification? =
+        getNotification(PrivateMessageNotifications.senderTag(app, sender), id)
 
     // 3GPP SMS-DELIVER, international sender +1234, UCS-2, concatenation reference 0x32.
     private fun pdu(part: Int, text: String): ByteArray {
@@ -147,11 +144,11 @@ class IncomingSmsTest {
                 assertTrue(it.moveToFirst())
                 assertEquals("Meet at 6", it.getString(0))
             }
-            assertNull(notices.getNotification(PrivateMessageNotifications.ID))
+            assertNull(notices.message(PrivateMessageNotifications.ID))
             shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "Meet ", "at 7")))
         }
-        val notice = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+        val notice = requireNotNull(notices.message(PrivateMessageNotifications.ID))
         assertEquals(Notification.VISIBILITY_PRIVATE, notice.visibility)
         assertEquals("+1234", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals("Meet at 7", notice.extras.getCharSequence(Notification.EXTRA_TEXT))
@@ -172,12 +169,12 @@ class IncomingSmsTest {
         ReceivingProvider().use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9)))
-            val regular = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            val regular = requireNotNull(notices.message(PrivateMessageNotifications.ID))
             assertEquals("Mira", regular.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertEquals("New message", regular.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
 
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "OTP: ", "004281")))
-            val otp = requireNotNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
+            val otp = requireNotNull(notices.message(PrivateMessageNotifications.OTP_ID))
             val card = requireNotNull(otp.contentView).apply(app, FrameLayout(app))
             assertEquals(PrivateMessageNotifications.CHANNEL, regular.channelId)
             assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel(regular.channelId).importance)
@@ -189,9 +186,79 @@ class IncomingSmsTest {
 
         contacts.queries.clear()
         PrivateMessageNotifications.post(app, sms = SmsArrival(3, 2, "VK-EXAMPLEBANK-T", "Service update"))
-        val business = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+        val business = requireNotNull(notices.message(PrivateMessageNotifications.ID, "VK-EXAMPLEBANK-T"))
         assertEquals("VK-EXAMPLEBANK-T", business.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertTrue(contacts.queries.isEmpty())
+    }
+
+    @Test fun missedCallAlertsUseTheCallerAndCarrierTimeAndHidePrivateDetails() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_CONTACTS)
+        Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "24")
+        val contacts = ContactProvider().apply { people = listOf(Person(8, "Mira", "+919000000123", null)) }
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, contacts)
+        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val sender = "BT-MCALRT-S"
+        val today = LocalDate.now()
+        val older = today.minusDays(3)
+        val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(app.resources.configuration.locales[0])
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                fun receive(day: LocalDate, key: String = day.toString()): Pair<String, Notification> {
+                    val body = "You have 1 missed call from +919000000123 latest by $day 20:25:53."
+                    journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
+                    journal.flushAndNotify(app)
+                    return body to requireNotNull(notices.message(PrivateMessageNotifications.ID, sender))
+                }
+
+                val (body, saved) = receive(today)
+                assertEquals("Mira tried to call you", saved.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("Today at 20:25", saved.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals(body, saved.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                assertEquals("Missed call", saved.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertNull(saved.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals(listOf("Mark as read", "Delete"), saved.actions.map { it.title.toString() })
+
+                shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
+                val (_, unsaved) = receive(today.minusDays(1))
+                assertEquals("+919000000123 tried to call you", unsaved.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("Yesterday at 20:25", unsaved.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals("${older.format(dateFormat)} at 20:25",
+                    receive(older).second.extras.getCharSequence(Notification.EXTRA_TEXT))
+
+                val privacy = NotificationPrivacy(app)
+                assertTrue(privacy.addNumber("+919000000123"))
+                privacy.setAudience(PreviewAudience.EXCEPT)
+                val (_, hidden) = receive(today, "hidden-missed-call")
+                assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals("New message", hidden.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+            }
+        }
+    }
+
+    @Test fun yearlessVodafoneAlertUsesCallerAddressAndReceiptDateEvenOnReplay() {
+        Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "24")
+        val caller = "+919000000123"
+        val body = "You missed a call from me at 11.43 pm on 31st December"
+        val call = requireNotNull(arrivalNotice(caller, body).missedCall)
+        val january = LocalDate.of(2026, 1, 1)
+        val receipt = january.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals("Yesterday at 23:43", call.notificationTime(app, receipt, january))
+        val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(app.resources.configuration.locales[0])
+        assertEquals("${january.minusDays(1).format(format)} at 23:43",
+            call.notificationTime(app, receipt, january.plusYears(1)))
+        assertNull(call.copy(month = 2, day = 29).notificationTime(app, receipt, january))
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_CONTACTS)
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, ContactProvider().apply {
+            people = listOf(Person(8, "Mira", caller, null))
+        })
+        PrivateMessageNotifications.post(app, sms = SmsArrival(1, receipt, caller, body), missedCall = call)
+        val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val card = requireNotNull(notifications.message(PrivateMessageNotifications.ID, caller))
+        assertEquals("Mira tried to call you", card.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(body, card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        assertEquals("Delete", card.actions.last().title.toString())
     }
 
     @Test fun transactionAlertsShowTheAmountThenExpandToTheOriginalSms() {
@@ -203,7 +270,7 @@ class IncomingSmsTest {
             val first = "A/c XX4218 debited by INR 1,250.00 via UPI. "
             val second = "Avl Bal: Rs. 8,450.75. Ref 423652."
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, first, second)))
-            val notice = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            val notice = requireNotNull(notices.message(PrivateMessageNotifications.ID))
             assertEquals("₹1,250.00 debited", notice.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertEquals("+1234 · Bal ₹8,450.75 · ••4218", notice.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertEquals("+1234", notice.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
@@ -215,12 +282,12 @@ class IncomingSmsTest {
             assertNull(notice.publicVersion.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
 
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "Rs. 500 ", "will be debited tomorrow.")))
-            val scheduled = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            val scheduled = requireNotNull(notices.message(PrivateMessageNotifications.ID))
             assertEquals("Rs. 500 will be debited tomorrow.", scheduled.extras.getCharSequence(Notification.EXTRA_TEXT))
 
             NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, first, "$second Thank you.")))
-            val hidden = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            val hidden = requireNotNull(notices.message(PrivateMessageNotifications.ID))
             assertEquals("Message from +1234", hidden.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
@@ -233,7 +300,7 @@ class IncomingSmsTest {
         PrivateMessageNotifications.post(app, sms = SmsArrival(1, 2, "+1234", body))
 
         val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
-        val notice = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+        val notice = requireNotNull(notices.message(PrivateMessageNotifications.ID))
         assertEquals(body.take(512), notice.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertEquals(body, notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
     }
@@ -251,7 +318,7 @@ class IncomingSmsTest {
                 journal.flushAndNotify(app)
             }
             val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
-            val alert = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            val alert = requireNotNull(notices.message(PrivateMessageNotifications.ID, sender))
             assertEquals("₹12,500.00 due · 28-DEC-26", alert.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertEquals("ICICI Bank · ••4812 · Min ₹580.00", alert.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertEquals(sender, alert.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
@@ -274,7 +341,7 @@ class IncomingSmsTest {
                 fun receive(key: String, sender: String, body: String): Notification {
                     journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
                     journal.flushAndNotify(app)
-                    return requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+                    return requireNotNull(notices.message(PrivateMessageNotifications.ID, sender))
                 }
 
                 val booked = receive("rail-booked", "AX-IRSMSA-S", booking)
@@ -320,7 +387,7 @@ class IncomingSmsTest {
                 fun receive(key: String, sender: String, body: String, id: Int = PrivateMessageNotifications.ID): Notification {
                     journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
                     journal.flushAndNotify(app)
-                    return requireNotNull(notices.getNotification(id))
+                    return requireNotNull(notices.message(id, sender))
                 }
 
                 val packageAlert = receive("courier-flipkart", "AX-FLPKRT-S", flipkart)
@@ -365,7 +432,7 @@ class IncomingSmsTest {
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
                 assertEquals(listOf("Mark as read", "Delete"), hidden.actions.map { it.title.toString() })
-                assertNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
+                assertNull(notices.message(PrivateMessageNotifications.OTP_ID, "AX-DLHVRY-S"))
             }
         }
     }
@@ -381,7 +448,7 @@ class IncomingSmsTest {
 
         PrivateMessageNotifications.post(app, OtpArrival(SmsArrival(1, 2, "+1234", "OTP: 004281"), "004281"))
 
-        val otp = requireNotNull(shadowOf(manager).getNotification(PrivateMessageNotifications.OTP_ID))
+        val otp = requireNotNull(shadowOf(manager).message(PrivateMessageNotifications.OTP_ID))
         assertEquals(PrivateMessageNotifications.OTP_CHANNEL, otp.channelId)
         val channel = manager.getNotificationChannel(otp.channelId)
         assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
@@ -398,36 +465,36 @@ class IncomingSmsTest {
         val text = SmsArrival(1, 2, number, "OTP: 012345")
         val otp = OtpArrival(text, "012345")
         PrivateMessageNotifications.post(app, otp)
-        assertNotNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
+        assertNotNull(notices.message(PrivateMessageNotifications.OTP_ID, number))
 
         assertTrue(privacy.addNumber("+1 (555) 010-0111"))
         privacy.setAudience(PreviewAudience.EXCEPT)
-        assertNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
+        assertNull(notices.message(PrivateMessageNotifications.OTP_ID, number))
         PrivateMessageNotifications.post(app, otp)
-        val redacted = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+        val redacted = requireNotNull(notices.message(PrivateMessageNotifications.ID, number))
         assertEquals(PrivateMessageNotifications.CHANNEL, redacted.channelId)
         assertEquals("Message from Mira", redacted.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals("Open inbox to see", redacted.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertEquals("Open inbox to see", redacted.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
-        assertNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
+        assertNull(notices.message(PrivateMessageNotifications.OTP_ID, number))
 
         val other = SmsArrival(3, 4, "+15550100222", "Other sender preview")
         PrivateMessageNotifications.post(app, sms = other)
-        assertEquals(other.body, notices.getNotification(PrivateMessageNotifications.ID).extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals(other.body, notices.message(PrivateMessageNotifications.ID, other.address)?.extras?.getCharSequence(Notification.EXTRA_TEXT))
         privacy.setAudience(PreviewAudience.NOBODY)
         PrivateMessageNotifications.post(app, sms = other)
-        assertEquals("Open inbox to see", notices.getNotification(PrivateMessageNotifications.ID).extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals("Open inbox to see", notices.message(PrivateMessageNotifications.ID, other.address)?.extras?.getCharSequence(Notification.EXTRA_TEXT))
         val business = SmsArrival(5, 6, "AX-SHOP-S", "Business update")
         assertFalse(privacy.addNumber(business.address))
         privacy.setAudience(PreviewAudience.EXCEPT)
         PrivateMessageNotifications.post(app, sms = business)
-        assertEquals(business.body, notices.getNotification(PrivateMessageNotifications.ID).extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals(business.body, notices.message(PrivateMessageNotifications.ID, business.address)?.extras?.getCharSequence(Notification.EXTRA_TEXT))
         privacy.setAudience(PreviewAudience.EVERYONE)
         PrivateMessageNotifications.post(app, otp)
-        assertNotNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
+        assertNotNull(notices.message(PrivateMessageNotifications.OTP_ID, number))
         privacy.setSilent(true)
         PrivateMessageNotifications.post(app, sms = other)
-        assertNull(notices.getNotification(PrivateMessageNotifications.ID))
+        assertNull(notices.message(PrivateMessageNotifications.ID, other.address))
     }
 
     @Test fun oldPreviewSettingsMigrateToAudienceAndKeepOnlyPhoneExceptions() {
@@ -472,8 +539,8 @@ class IncomingSmsTest {
             publish.countDown()
             alert.get(5, TimeUnit.SECONDS)
             val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
-            assertNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
-            val hidden = requireNotNull(notices.getNotification(PrivateMessageNotifications.ID))
+            assertNull(notices.message(PrivateMessageNotifications.OTP_ID))
+            val hidden = requireNotNull(notices.message(PrivateMessageNotifications.ID))
             assertEquals("New message", hidden.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertNull(hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertTrue(hidden.actions.isNullOrEmpty())
@@ -492,7 +559,7 @@ class IncomingSmsTest {
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "Flash sale! ", "Save 30% off.")))
             assertTrue(manager.activeNotifications.isEmpty())
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9)))
-            assertNotNull(shadowOf(manager).getNotification(PrivateMessageNotifications.ID))
+            assertNotNull(shadowOf(manager).message(PrivateMessageNotifications.ID))
             provider.db.rawQuery("SELECT body FROM sms ORDER BY _id", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("Flash sale! Save 30% off.", it.getString(0))
@@ -511,7 +578,7 @@ class IncomingSmsTest {
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app,
                 delivery(9, "OTP: 004281. ", "Use it to verify your account.")))
             val manager = app.getSystemService(NotificationManager::class.java)
-            val otp = requireNotNull(shadowOf(manager).getNotification(PrivateMessageNotifications.OTP_ID))
+            val otp = requireNotNull(shadowOf(manager).message(PrivateMessageNotifications.OTP_ID))
             assertEquals(Notification.VISIBILITY_PRIVATE, otp.visibility)
             val redacted = requireNotNull(otp.publicVersion)
             assertEquals(otp.channelId, redacted.channelId)
@@ -577,10 +644,10 @@ class IncomingSmsTest {
             val archive = app.getSharedPreferences("archive", Context.MODE_PRIVATE)
             archive.edit().putBoolean("locked", true).apply()
             assertNull(app.readOtpToCopy(click))
-            manager.cancelAll()
+            app.getSystemService(NotificationManager::class.java).cancelAll()
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "OTP: ", "212345")))
-            assertNull(shadowOf(manager).getNotification(PrivateMessageNotifications.OTP_ID))
-            val lockedArchiveNotice = requireNotNull(shadowOf(manager).getNotification(PrivateMessageNotifications.ID))
+            assertNull(shadowOf(manager).message(PrivateMessageNotifications.OTP_ID))
+            val lockedArchiveNotice = requireNotNull(shadowOf(manager).message(PrivateMessageNotifications.ID))
             assertEquals("New message", lockedArchiveNotice.extras.getCharSequence(Notification.EXTRA_TITLE))
             assertNull(lockedArchiveNotice.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertTrue(lockedArchiveNotice.actions.isNullOrEmpty())
@@ -593,7 +660,76 @@ class IncomingSmsTest {
         }
     }
 
-    @Test fun otpNotificationDeleteRemovesOnlyThatSmsWithoutOpeningAnActivity() {
+    @Test fun journalNotifiesSeveralSendersAndEachCardHasAnExactPrivateTarget() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_SMS)
+        val manager = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val friend = "+15550100111"
+        val store = "AX-DLHVRY-S"
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                journal.enqueue(ReceivedSms("one", friend, "See you later", 10, 9, 0, null), 11)
+                journal.enqueue(ReceivedSms("two", store, "Your delivery update", 12, 9, 0, null), 13)
+                journal.enqueue(ReceivedSms("three", friend, "OTP: 004281", 14, 9, 0, null), 15)
+                journal.flushAndNotify(app)
+            }
+            val personal = requireNotNull(manager.message(PrivateMessageNotifications.ID, friend))
+            assertEquals("See you later", personal.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertNotNull(manager.message(PrivateMessageNotifications.ID, store))
+            assertNotNull(manager.message(PrivateMessageNotifications.OTP_ID, friend))
+            assertEquals(3, manager.size())
+
+            val launch = shadowOf(personal.contentIntent).savedIntent
+            val target = requireNotNull(launch.component)
+            assertTrue(personal.contentIntent.isImmutable)
+            assertEquals(noticeInboxComponent(app), target.className)
+            assertFalse(app.packageManager.getActivityInfo(target, 0).exported)
+            assertEquals(SmsArrival(1, 11, friend, "See you later"), app.readNotifiedSms(launch))
+            provider.db.execSQL("UPDATE sms SET body='Changed' WHERE _id=1")
+            assertNull(app.readNotifiedSms(launch))
+        }
+    }
+
+    @Test fun hiddenPreviewsOpenTheNewestMessageWhenAnOtpSharesItsSlot() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_SMS)
+        NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
+        val manager = shadowOf(app.getSystemService(NotificationManager::class.java))
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                journal.enqueue(ReceivedSms("one", "+1234", "First", 10, 9, 0, null), 11)
+                journal.enqueue(ReceivedSms("two", "+1234", "OTP: 004281", 12, 9, 0, null), 13)
+                journal.enqueue(ReceivedSms("three", "+1234", "Latest", 14, 9, 0, null), 15)
+                journal.flushAndNotify(app)
+            }
+            val card = requireNotNull(manager.message(PrivateMessageNotifications.ID))
+            assertNull(manager.message(PrivateMessageNotifications.OTP_ID))
+            assertEquals("Latest", app.readNotifiedSms(shadowOf(card.contentIntent).savedIntent)?.body)
+            assertEquals(3, provider.readFlags().size)
+        }
+    }
+
+    @Test fun blockedUndoChannelLeavesTheOriginalSmsAndAlertIntact() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_SMS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("message_actions", "Message actions", NotificationManager.IMPORTANCE_NONE))
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9)))
+            val card = requireNotNull(shadowOf(manager).message(PrivateMessageNotifications.ID))
+            val delete = shadowOf(card.actions.last().actionIntent).savedIntent
+            assertFalse(PendingNoticeDeletes.stage(app, delete, 100L))
+            PendingNoticeDeletes.finishDue(app, 100L + PendingNoticeDeletes.WINDOW_MS)
+            assertEquals("Meet at 6", app.readNotifiedSms(delete)?.body)
+            assertNotNull(shadowOf(manager).message(PrivateMessageNotifications.ID))
+            assertTrue(manager.activeNotifications.none { it.id == PendingNoticeDeletes.UNDO_ID })
+        }
+    }
+
+    @Test fun otpNotificationDeleteStagesWithoutAnActivityAndExpiresOnlyItsProviderRow() {
         shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_SMS)
         val manager = shadowOf(app.getSystemService(NotificationManager::class.java))
@@ -601,12 +737,12 @@ class IncomingSmsTest {
             ShadowContentResolver.registerProviderInternal("sms", provider)
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9)))
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9, "OTP: ", "004281")))
-            val notice = requireNotNull(manager.getNotification(PrivateMessageNotifications.OTP_ID))
+            val notice = requireNotNull(manager.message(PrivateMessageNotifications.OTP_ID))
             val view = requireNotNull(notice.contentView).apply(app, FrameLayout(app))
-            val component = ComponentName(app, DeleteNotifiedOtpReceiver::class.java)
+            val component = ComponentName(app, DeleteNotifiedSmsReceiver::class.java)
             assertFalse(app.packageManager.getReceiverInfo(component, 0).exported)
             // Robolectric does not register manifest receivers without intent filters.
-            val receiver = DeleteNotifiedOtpReceiver()
+            val receiver = DeleteNotifiedSmsReceiver()
             app.registerReceiver(receiver, IntentFilter(), Context.RECEIVER_NOT_EXPORTED)
             try {
                 assertTrue(view.findViewById<Button>(R.id.otp_notification_delete).performClick())
@@ -618,17 +754,34 @@ class IncomingSmsTest {
                 app.unregisterReceiver(receiver)
             }
 
+            assertNull(manager.message(PrivateMessageNotifications.OTP_ID))
+            assertNotNull(manager.message(PrivateMessageNotifications.ID))
+            val status = manager.activeNotifications.single { it.id == PendingNoticeDeletes.UNDO_ID }.notification
+            assertEquals("Deleted", status.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertNull(status.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertEquals("Undo", status.actions.single().title.toString())
+            assertEquals(2, provider.readFlags().size)
+            val job = app.getSystemService(JobScheduler::class.java).allPendingJobs.single {
+                it.service.className == FinishNoticeDeletesJob::class.java.name
+            }
+            assertTrue(job.isPersisted)
+
+            val deadline = requireNotNull(shadowOf(status.actions.single().actionIntent)
+                .savedIntent.data?.getQueryParameter("deadline")).toLong()
+            // The recovery worker reads the durable queue. Its result does not depend on the original notification.
+            app.getSystemService(NotificationManager::class.java).cancelAll()
+            PendingNoticeDeletes.finishDue(app, deadline)
             provider.db.rawQuery("SELECT body FROM sms", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("Meet at 6", it.getString(0))
                 assertFalse(it.moveToNext())
             }
-            assertNull(manager.getNotification(PrivateMessageNotifications.OTP_ID))
-            assertNotNull(manager.getNotification(PrivateMessageNotifications.ID))
+            PendingNoticeDeletes.finishDue(app, deadline + 1)
+            assertEquals(1, provider.readFlags().size)
         }
     }
 
-    @Test fun notificationActionsMarkOneMessageAndRequireConfirmationToDelete() {
+    @Test fun notificationUndoPreservesMessageIdentityAndStaleActionsLeaveNewerAlertsAlone() {
         val roles = shadowOf(app.getSystemService(RoleManager::class.java))
         roles.addHeldRole(RoleManager.ROLE_SMS)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_SMS)
@@ -636,7 +789,7 @@ class IncomingSmsTest {
         ReceivingProvider().use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             assertEquals(Activity.RESULT_OK, IncomingSmsReceiver.storeDelivery(app, delivery(9)))
-            val first = requireNotNull(manager.getNotification(PrivateMessageNotifications.ID))
+            val first = requireNotNull(manager.message(PrivateMessageNotifications.ID))
             assertEquals(listOf("Mark as read", "Delete"), first.actions.map { it.title.toString() })
             assertTrue(first.actions.all { it.isAuthenticationRequired && it.actionIntent.isImmutable })
 
@@ -646,51 +799,40 @@ class IncomingSmsTest {
             assertFalse(app.packageManager.getReceiverInfo(requireNotNull(mark.component), 0).exported)
             assertTrue(app.markNotifiedSmsRead(mark))
             assertEquals(listOf(1, 0), provider.readFlags())
-            val current = requireNotNull(manager.getNotification(PrivateMessageNotifications.ID))
+            val current = requireNotNull(manager.message(PrivateMessageNotifications.ID))
             assertEquals("Meet at 7", current.extras.getCharSequence(Notification.EXTRA_TEXT))
 
             val delete = shadowOf(current.actions.last().actionIntent).savedIntent
-            assertEquals(ComponentName(app, DeleteNotifiedSmsActivity::class.java), delete.component)
-            val appearance = AppearanceStore(app).apply {
-                chooseMode(ThemeMode.DARK)
-                previewAccent(Color(0xFF9067D5))
-                saveAccent()
-            }
-            ActivityScenario.launch<DeleteNotifiedSmsActivity>(delete).use { scenario ->
-                lateinit var activity: DeleteNotifiedSmsActivity
-                scenario.onActivity { activity = it }
-                ui.onNode(isDialog()).assertExists()
-                ui.onNodeWithText("Delete 1 message?").assertExists()
-                ui.onNodeWithText("Delete").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout ->
-                    val layout = mutableListOf<TextLayoutResult>()
-                    assertTrue(getLayout(layout))
-                    assertEquals(appearance.palette(dark = true).primary, layout.single().layoutInput.style.color)
-                }
-                ui.onNodeWithText("Cancel").performClick()
-                ui.waitUntil(5_000) { activity.isFinishing }
-            }
-            assertEquals(listOf(1, 0), provider.readFlags())
-
+            val target = app.readNotifiedSms(delete)
+            assertEquals(ComponentName(app, DeleteNotifiedSmsReceiver::class.java), delete.component)
+            val now = 100_000L
             provider.db.execSQL("UPDATE sms SET locked=1 WHERE _id=2")
-            assertFalse(app.deleteNotifiedSms(delete))
+            assertFalse(PendingNoticeDeletes.stage(app, delete, now))
             provider.db.execSQL("UPDATE sms SET locked=0, body='Replacement' WHERE _id=2")
-            assertFalse(app.deleteNotifiedSms(delete))
+            assertFalse(PendingNoticeDeletes.stage(app, delete, now))
             provider.db.execSQL("UPDATE sms SET body='Meet at 7' WHERE _id=2")
             roles.removeHeldRole(RoleManager.ROLE_SMS)
-            assertFalse(app.deleteNotifiedSms(delete))
+            assertFalse(PendingNoticeDeletes.stage(app, delete, now))
             roles.addHeldRole(RoleManager.ROLE_SMS)
 
-            ActivityScenario.launch<DeleteNotifiedSmsActivity>(delete).use { scenario ->
-                lateinit var activity: DeleteNotifiedSmsActivity
-                scenario.onActivity { activity = it }
-                ui.onNodeWithText("Delete").performClick()
-                ui.waitUntil(5_000) {
-                    shadowOf(Looper.getMainLooper()).idle()
-                    activity.isFinishing
-                }
-            }
-            assertEquals(listOf(1), provider.readFlags())
-            assertNull(manager.getNotification(PrivateMessageNotifications.ID))
+            assertTrue(PendingNoticeDeletes.stage(app, delete, now))
+            assertFalse(PendingNoticeDeletes.stage(app, delete, now))
+            assertNull(manager.message(PrivateMessageNotifications.ID))
+            val status = manager.activeNotifications.single { it.id == PendingNoticeDeletes.UNDO_ID }.notification
+            val undo = shadowOf(status.actions.single().actionIntent).savedIntent
+            assertTrue(PendingNoticeDeletes.undo(app, undo, now + 1))
+            PendingNoticeDeletes.finishDue(app, now + PendingNoticeDeletes.WINDOW_MS)
+            assertEquals(target, app.readNotifiedSms(delete))
+            assertEquals(listOf(1, 0), provider.readFlags())
+
+            val later = now + PendingNoticeDeletes.WINDOW_MS + 1
+            assertTrue(PendingNoticeDeletes.stage(app, delete, later))
+            assertFalse(PendingNoticeDeletes.undo(app, undo, later + 1))
+            roles.removeHeldRole(RoleManager.ROLE_SMS)
+            PendingNoticeDeletes.finishDue(app, later + PendingNoticeDeletes.WINDOW_MS)
+            roles.addHeldRole(RoleManager.ROLE_SMS)
+            PendingNoticeDeletes.finishDue(app, later + PendingNoticeDeletes.WINDOW_MS + 1)
+            assertEquals(listOf(1, 0), provider.readFlags())
         }
     }
 

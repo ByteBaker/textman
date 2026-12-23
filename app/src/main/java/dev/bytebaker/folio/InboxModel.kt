@@ -2,6 +2,7 @@ package dev.bytebaker.folio
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,6 +17,9 @@ import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.bytebaker.folio.transport.PrivateMessageNotifications
+import dev.bytebaker.folio.transport.SmsArrival
+import dev.bytebaker.folio.transport.notificationKey
+import dev.bytebaker.folio.transport.readNotifiedSms
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -99,6 +103,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
     private var openAddress: String? = null
     private var entireThread = false
     private var pendingSent: SentSmsTarget? = null
+    private var pendingNotice: Uri? = null
     private var sentTimeout: Job? = null
     private var senderLimit = SEARCH_SENDERS
     private var messageLimit = SEARCH_MESSAGES
@@ -116,6 +121,8 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
     var conversation by mutableStateOf<Conversation?>(null)
         private set
     internal var conversationRevision by mutableLongStateOf(-1L)
+        private set
+    internal var notificationOpenRevision by mutableLongStateOf(0L)
         private set
     var focusId = 0L
         private set
@@ -244,6 +251,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
             !MessagingActions.canReply(address)) return
         val now = System.currentTimeMillis()
         if (started <= 0L || started > now + 2000L || bodySha256.length != 64) return
+        pendingNotice = null
         clearSentTarget()
         val recipient = address.filter { it == '+' || it in '0'..'9' }
         pendingSent = SentSmsTarget(recipient, started, now, bodySha256, providerId)
@@ -251,6 +259,13 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
             delay(30_000)
             pendingSent = null
         }
+        openPhone()
+    }
+
+    internal fun followNotifiedMessage(key: Uri) {
+        if (!canReadPhone() || key.scheme != "folio-sms-notice" || key.authority != "sms") return
+        clearSentTarget()
+        pendingNotice = key
         openPhone()
     }
 
@@ -345,6 +360,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         val previous = inbox
         val signature = phoneSignature
         val sent = pendingSent
+        val notice = pendingNotice
         val afterWrite = updatingAfterWrite
         val shownThread = conversation.takeIf { afterWrite }
         val shownAnchor = focusId
@@ -356,15 +372,18 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         val initial = first?.await()
         // A cold scan may have started before a notification action finished writing the provider.
         val snapshot = initial?.takeIf { noticeReads.isEmpty() }
-            ?: readMessages(signature, sent != null || !sameGrouping || noticeReads.isNotEmpty())
+            ?: readMessages(signature, sent != null || notice != null || !sameGrouping || noticeReads.isNotEmpty())
         if (previous != null && snapshot.signature.matches(signature) && sameGrouping && noticeReads.isEmpty()) {
             val confirmed = if (sent != null) withContext(rebuildWorker) {
                 sent.find(checkNotNull(snapshot.messages))
             } else null
+            val notified = notice?.let {
+                withContext(rebuildWorker) { findNotice(it, checkNotNull(snapshot.messages)) }
+            }
             if (source != InboxSource.PHONE || previous !== inbox || !accessAvailable()) return
             phoneSignature = snapshot.signature
-            if (selectConfirmed(sent, confirmed)) {
-                show(checkNotNull(confirmed).address)
+            if (selectNotified(notice, notified) || selectConfirmed(sent, confirmed)) {
+                openAddress?.let(::show)
             } else if (rowsPending && conversation == null && lookup?.isActive != true) {
                 openAddress?.let(::show) ?: filter(filters)
             }
@@ -401,6 +420,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
                 val refreshedPage = filterToRefresh?.let { queryRows(data, it, maxSenders, maxMessages, contacts) }
                 val survivor = shownThread?.let { survivingAnchor(it, shownAnchor, messages) }
                 val confirmed = sent?.find(messages)
+                val notified = notice?.let { findNotice(it, messages) }
                 withContext(Dispatchers.Main.immediate) publish@{
                     if (source != InboxSource.PHONE || epoch != phoneReviewEpoch ||
                         previous !== inbox || !accessAvailable()) return@publish
@@ -409,7 +429,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
                         openAddress = survivor?.address
                         if (survivor == null) conversation = null else focusId = survivor.id
                     }
-                    selectConfirmed(sent, confirmed)
+                    if (!selectNotified(notice, notified)) selectConfirmed(sent, confirmed)
                     val address = openAddress
                     val page = refreshedPage.takeIf {
                         contacts.isEmpty() || searchContacts && app.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
@@ -462,6 +482,25 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         openAddress = confirmed.address
         focusId = confirmed.id
         entireThread = false
+        return true
+    }
+
+    private fun findNotice(key: Uri, messages: List<PhoneSms>): PhoneSms? {
+        val id = key.pathSegments.firstOrNull()?.toLongOrNull() ?: return null
+        val sms = messages.firstOrNull { it.id == id && !it.outgoing && it.noticeReadKey() == key.toString() } ?: return null
+        return sms.takeUnless { app.isBlockedSender(it.address) || app.isLockedArchiveSender(it.address) }
+    }
+
+    private fun selectNotified(key: Uri?, sms: PhoneSms?): Boolean {
+        if (key == null || key != pendingNotice) return false
+        pendingNotice = null
+        if (sms == null) return false
+        archiveSession = false
+        folders.select(Filters())
+        openAddress = sms.address
+        focusId = sms.id
+        entireThread = false
+        notificationOpenRevision++
         return true
     }
 
@@ -670,6 +709,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
     fun open(row: Row) {
         if (pausedReview != null || updatingAfterWrite || !accessAvailable() || rows.none { it === row }) return
         clearSentTarget()
+        pendingNotice = null
         focusId = row.matchId
         openAddress = row.address
         entireThread = filters.mailbox != null || (filters.category == null && searchResults == null && !filters.starred)
@@ -679,6 +719,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
     fun openMessage(address: String, id: Long, revision: Long = inboxRevision) {
         if (revision != inboxRevision || pausedReview != null || loading || loadingHistory || inbox == null || !accessAvailable()) return
         clearSentTarget()
+        pendingNotice = null
         focusId = id
         openAddress = address
         entireThread = false
@@ -729,13 +770,31 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
 
     fun markAllRead() {
         val mailbox = filters.mailbox
-        editInbox { it.markMailboxRead(mailbox) }
+        editInbox { data ->
+            data.markMailboxRead(mailbox)
+            dismissNoticesReadBy(data, null, null, mailbox)
+        }
     }
 
     fun setRowsRead(selected: Set<Long>, read: Boolean, revision: Long) {
+        val mailbox = filters.mailbox
         editRows(selected, revision, markUnread = !read) { data, addresses, folder ->
             data.setRowsRead(addresses, folder, read)
+            if (read) dismissNoticesReadBy(data, addresses, folder, mailbox)
         }
+    }
+
+    private fun dismissNoticesReadBy(data: Inbox, addresses: List<String>?, folder: Category?, mailbox: Mailbox?) {
+        if (source != InboxSource.PHONE) return
+        val notices = PrivateMessageNotifications.activeMessages(app).mapNotNull { key ->
+            runCatching { app.readNotifiedSms(Intent().setData(key)) }.getOrNull()
+        }
+        if (notices.isEmpty()) return
+        val candidates = data.phoneMessagesForSelection(
+            addresses ?: notices.map { it.address }.distinct(), folder, mailbox, notices.map { it.id },
+        ).mapTo(HashSet()) { it.noticeReadKey() }
+        notices.filter { it.notificationKey().toString() in candidates }
+            .forEach { PrivateMessageNotifications.dismiss(app, it) }
     }
 
     fun moveRows(selected: Set<Long>, category: Category?, revision: Long) {
@@ -919,12 +978,23 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
             if (data !== inbox || revision != inboxRevision || address != openAddress || !accessAvailable()) return@launch
             conversationRevision = revision
             conversation = result
-            if (conversation == null) back() else saveChanges()
+            if (result == null) back() else {
+                saveChanges()
+                if (source == InboxSource.PHONE) viewModelScope.launch(Dispatchers.IO) {
+                    val activeIds = PrivateMessageNotifications.activeMessages(app)
+                        .mapNotNullTo(HashSet()) { it.pathSegments.firstOrNull()?.toLongOrNull() }
+                    for (sms in result.messages) {
+                        if (sms.outgoing || sms.id !in activeIds) continue
+                        PrivateMessageNotifications.dismiss(app, SmsArrival(sms.id, sms.time, sms.address, sms.body))
+                    }
+                }
+            }
         }
     }
 
     fun back() {
         clearSentTarget()
+        pendingNotice = null
         openAddress = null
         conversation = null
         filter(filters)

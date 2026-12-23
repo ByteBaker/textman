@@ -73,6 +73,27 @@ phone relays, Delhivery item and courier fields, and Amazon’s separate handove
 code. Compact alerts keep items and courier contacts when the text identifies
 them. Order and tracking references remain in the expanded SMS. [Flipkart relay example](https://xianghang.me/files/ccs2022_bulk_sms.pdf#page=12) · [Delhivery template guide](https://www.delhivery.com/blog/prevent-where-is-my-order-wismo) · [Amazon Shipping code flow](https://developer-docs.shipping.amazon.com/apis/changelog/announcement-secure-delivery-with-amazon-shipping)
 
+### Missed-call SMS
+
+The [parser](../crates/organizer/src/missed_call.rs) uses the call time in the
+text. [Jio](https://support.google.com/pixelphone/thread/304898661/calls-are-getting-missed-randomly-on-my-pixel-9?hl=en)
+and [BSNL](https://www.reddit.com/r/bsnl/comments/1ukc3s2/) examples include
+the number. A [Vodafone India example](https://www.business-standard.com/article/press-releases/store-locator-and-missed-call-information-service-from-vodafone-108071701071_1.html)
+uses the caller’s SMS address and omits the year. TextMan uses the latest
+occurrence of that month and day at receipt, including across New Year.
+
+[Vi](https://www.myvi.in/blog/what-are-missed-call-alerts-and-how-to-activate-it)
+describes caller and time details. [Airtel](https://www.airtel.in/blog/airtel-app/airtel-missed-call-alert-how-to-activate-on-your-phone/)
+also shows calls inside its own app. TextMan can only summarize details in the SMS.
+Tests for Airtel, Vi and MTNL headers use synthetic variations of shared formats.
+Current carrier-specific wording still needs phone verification. Other examples cover
+[Nepal Telecom](https://www.ntc.net.np/services/missed-call-alert-mca-service),
+[Bhutan Telecom](https://www.thimphutech.com/2012/09/bhutantelecoms-new-mca-service-useful.html?m=0)
+and [date-first alerts](https://forums.whirlpool.net.au/archive/9pl6yv19-8).
+Incomplete or ambiguous notices keep their regular preview.
+
+### Sender names and categories
+
 TextMan uses the category suffix first. Older six-digit promotional headers, delivery authentication codes and offer wording have local rules. Unclassified texts with registered headers go to Transactions. Promotions and OTPs stay separate from personal messages sent by the same phone number. [TRAI header format](https://www.trai.gov.in/sites/default/files/2025-02/Regulation_12022025.pdf#page=33) · [BSNL header examples](https://www.ucc-bsnl.co.in/faq/)
 
 Code extraction uses the sender or message wording to distinguish a Google code from
@@ -80,7 +101,11 @@ an order reference. The business cleanup uses a single sender filter across
 categories. The picker uses exact aliases for common brands. Jio groups the listed telecom,
 shopping and payments headers under one selectable name. SBI Card and SBI General
 have their own labels. The newer carrier register links `HDFCLI` to HDFC Life.
-Original sender IDs remain visible in message rows. [TRAI header list](https://www.trai.gov.in/node/7411) · [Jio's brand portfolio](https://myjiostatic.cdn.jio.com/cms/assets/iv3/Jio%20Platforms%20Limited%20-%20DRHP.pdf#page=183) · [Newer HDFC Life registration](https://www.vilpower.in/reports/vilpower/TRAI-HEADER-REPORT-13-Jun-2022.pdf#page=92) · [ICICI sender records](https://www.ofca.gov.hk/filemanager/ofca/en/content_1684/Registry_byID.pdf#page=6)
+Cleanup previews and Classic inbox rows keep the original sender IDs. [TRAI header list](https://www.trai.gov.in/node/7411) · [Jio's brand portfolio](https://myjiostatic.cdn.jio.com/cms/assets/iv3/Jio%20Platforms%20Limited%20-%20DRHP.pdf#page=183) · [Newer HDFC Life registration](https://www.vilpower.in/reports/vilpower/TRAI-HEADER-REPORT-13-Jun-2022.pdf#page=92) · [ICICI sender records](https://www.ofca.gov.hk/filemanager/ofca/en/content_1684/Registry_byID.pdf#page=6)
+
+Modern shows business names in conversation lists. Optional sender logos require an exact registered header for the logo owner. Names and cleanup groups also recognize older aliases. [TRAI compiled header register](https://trai.gov.in/node/7411)
+
+The bundled marks identify the sender in the inbox. The corresponding source files are marked public domain for copyright on Wikimedia Commons. The marks belong to their respective owners. [Jio artwork](https://commons.wikimedia.org/wiki/File:Reliance_Jio_Logo_(October_2015).svg) · [Paytm artwork](https://commons.wikimedia.org/wiki/File:Paytm_logo.png) · [SBI artwork](https://commons.wikimedia.org/wiki/File:SBI-logo.svg)
 
 ## How the supplied APK reads history
 

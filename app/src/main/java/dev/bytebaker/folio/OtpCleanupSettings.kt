@@ -3,6 +3,8 @@ package dev.bytebaker.folio
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.RadioButton
@@ -24,30 +26,44 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun OtpCleanupSettings(canReview: Boolean, onReview: () -> Unit) {
+    ListItem(headlineContent = { Text("Clean up OTPs") },
+        modifier = Modifier.clickable(enabled = canReview, role = Role.Button, onClick = onReview))
+    OtpAutoDeleteSetting()
+}
+
+@Composable
+internal fun OtpAutoDeleteSetting() {
     val app = LocalContext.current.applicationContext
     val schedule = remember(app) { OtpCleanupSchedule(app) }
     val scope = rememberCoroutineScope()
-    var current by remember(schedule) { mutableStateOf(schedule.retention) }
+    var current by remember(schedule) { mutableStateOf(schedule.expiry) }
     var choosing by remember { mutableStateOf(false) }
+    var newOnly by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    ListItem(headlineContent = { Text("Clean up OTPs") },
-        modifier = Modifier.clickable(enabled = canReview, role = Role.Button, onClick = onReview))
-    ListItem(headlineContent = { Text("Auto-delete OTP-only texts") }, supportingContent = { Text(current.label) },
-        modifier = Modifier.clickable(role = Role.Button, enabled = !saving) { failed = false; choosing = true })
+    ListItem(headlineContent = { Text("Auto-delete OTP-only texts") }, supportingContent = {
+        Text(current.retention.label + if (current.newOnly) " · New OTPs only" else "")
+    }, modifier = Modifier.clickable(role = Role.Button, enabled = !saving) {
+        failed = false
+        newOnly = current.newOnly
+        choosing = true
+    })
     if (failed) Text("Couldn’t save the cleanup setting", Modifier.padding(horizontal = 16.dp))
     if (choosing) AlertDialog(onDismissRequest = { choosing = false },
         title = { Text("Auto-delete OTP-only texts") }, text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SettingsToggle("New OTPs only", newOnly) { newOnly = it }
+                if (newOnly) Text("Keeps OTPs already on this phone", Modifier.padding(horizontal = 16.dp))
                 for (value in OtpRetention.entries) {
                     ListItem(headlineContent = { Text(value.label) },
-                        leadingContent = { RadioButton(selected = value == current, onClick = null) },
+                        leadingContent = { RadioButton(selected = value == current.retention, onClick = null) },
                         modifier = Modifier.clickable(role = Role.RadioButton) {
                             choosing = false
                             saving = true
+                            val newMessages = newOnly
                             scope.launch {
-                                failed = !withContext(Dispatchers.IO) { schedule.setRetention(value) }
-                                current = schedule.retention
+                                failed = !withContext(Dispatchers.IO) { schedule.setRetention(value, newMessages) }
+                                current = schedule.expiry
                                 saving = false
                             }
                         })

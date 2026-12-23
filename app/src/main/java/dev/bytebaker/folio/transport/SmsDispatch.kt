@@ -17,6 +17,7 @@ import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import dev.bytebaker.folio.MessagingActions
+import dev.bytebaker.folio.deliveryReportsEnabled
 import dev.bytebaker.folio.holdsSmsRole
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -80,6 +81,7 @@ private fun callback(context: Context, id: String, part: Int, kind: String): Pen
 internal interface OutboundRadio {
     fun available(sim: Int): Boolean
     fun ownsProviderWrites(): Boolean
+    fun requestsDeliveryReports(): Boolean = false
     fun split(entry: ComposeEntry): List<String>
     fun insertOutbox(entry: ComposeEntry): Long
     fun submit(entry: ComposeEntry, parts: List<String>)
@@ -87,6 +89,7 @@ internal interface OutboundRadio {
 
 internal class DeviceRadio(private val context: Context) : OutboundRadio {
     override fun ownsProviderWrites() = context.holdsSmsRole()
+    override fun requestsDeliveryReports() = context.deliveryReportsEnabled()
     override fun available(sim: Int) = context.canSend() && context.activeSims().any { it.id == sim }
     override fun split(entry: ComposeEntry): List<String> = context.smsManager(entry.sim).divideMessage(entry.body)
     override fun insertOutbox(entry: ComposeEntry): Long {
@@ -94,7 +97,7 @@ internal class DeviceRadio(private val context: Context) : OutboundRadio {
         val uri = context.contentResolver.insert(Sms.Outbox.CONTENT_URI, ContentValues().apply {
             put(Sms.ADDRESS, entry.recipient); put(Sms.BODY, entry.body); put(Sms.DATE, entry.started)
             put(Sms.SUBSCRIPTION_ID, entry.sim); put(Sms.READ, 1); put(Sms.SEEN, 1)
-            put(Sms.STATUS, Sms.STATUS_PENDING)
+            put(Sms.STATUS, if (entry.reportsRequested) Sms.STATUS_PENDING else Sms.STATUS_NONE)
         }) ?: error("Message store unavailable")
         return ContentUris.parseId(uri)
     }
@@ -102,8 +105,8 @@ internal class DeviceRadio(private val context: Context) : OutboundRadio {
     override fun submit(entry: ComposeEntry, parts: List<String>) {
         val radio = context.smsManager(entry.sim)
         val sent = ArrayList(parts.indices.map { callback(context, entry.id, it, SENT) })
-        val delivered = ArrayList(parts.indices.map { callback(context, entry.id, it, DELIVERY) })
-        if (parts.size == 1) radio.sendTextMessage(entry.recipient, null, parts.single(), sent.single(), delivered.single())
+        val delivered = if (entry.reportsRequested) ArrayList(parts.indices.map { callback(context, entry.id, it, DELIVERY) }) else null
+        if (parts.size == 1) radio.sendTextMessage(entry.recipient, null, parts.single(), sent.single(), delivered?.single())
         else radio.sendMultipartTextMessage(entry.recipient, null, ArrayList(parts), sent, delivered)
     }
 }
@@ -114,7 +117,8 @@ internal fun sendOnce(store: SmsOutbox, radio: OutboundRadio, draft: ComposeEntr
     if (due == 0L) store.save(draft)
     if (!MessagingActions.canReply(draft.recipient) || draft.body.isBlank()) return "Enter a phone number and message."
     if (!radio.available(draft.sim)) return "Check SMS permission and choose an active SIM."
-    val message = draft.copy(recipient = draft.recipient.filter { it == '+' || it in '0'..'9' })
+    val message = draft.copy(recipient = draft.recipient.filter { it == '+' || it in '0'..'9' },
+        reportsRequested = radio.requestsDeliveryReports())
     val parts = try { radio.split(message) } catch (_: RuntimeException) { return "SMS service is unavailable." }
     if (parts.size !in 1..255) return "This text has too many SMS parts."
     val ownRow = radio.ownsProviderWrites()
@@ -152,7 +156,7 @@ internal fun mirrorResult(context: Context, store: SmsOutbox, id: String) {
         put(Sms.STATUS, when (entry.status) {
             SendStatus.DELIVERED -> Sms.STATUS_COMPLETE
             SendStatus.FAILED, SendStatus.INCOMPLETE -> Sms.STATUS_FAILED
-            else -> Sms.STATUS_PENDING
+            else -> if (entry.reportsRequested) Sms.STATUS_PENDING else Sms.STATUS_NONE
         })
     }
     // A message deleted from another process must stay deleted.

@@ -27,12 +27,13 @@ internal enum class SettingsPage(val title: String) {
     INBOX_CLEANUP("Inbox Cleanup"),
     OTP_REVIEW("Clean up OTPs"),
     BUSINESS_REVIEW("Clean up other texts"),
+    SENDING("Sending"),
     THEME("Theme"),
 }
 
 @Composable
 internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model: InboxModel, openFile: () -> Unit,
-    onPage: (SettingsPage?) -> Unit) {
+    onSetup: () -> Unit, onPage: (SettingsPage?) -> Unit) {
     fun back() = onPage(when (page) {
         SettingsPage.ROOT -> null
         SettingsPage.PREVIEW_SENDERS -> SettingsPage.PRIVACY
@@ -49,26 +50,47 @@ internal fun OrganizerSettings(page: SettingsPage, store: AppearanceStore, model
         SettingsPage.PREVIEW_SENDERS -> PreviewSenderSettings()
         else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (page) {
-                SettingsPage.ROOT -> for (section in listOf(SettingsPage.PERMISSIONS, SettingsPage.PRIVACY, SettingsPage.BACKUP,
-                    SettingsPage.BLOCKLIST, SettingsPage.INBOX_CLEANUP, SettingsPage.THEME)) {
-                    SettingsLink(section.title) { onPage(section) }
+                SettingsPage.ROOT -> {
+                    for (section in listOf(SettingsPage.PERMISSIONS, SettingsPage.PRIVACY, SettingsPage.BACKUP,
+                        SettingsPage.BLOCKLIST, SettingsPage.INBOX_CLEANUP, SettingsPage.SENDING, SettingsPage.THEME)) {
+                        SettingsLink(section.title) { onPage(section) }
+                    }
+                    SettingsLink("Set up TextMan", action = onSetup)
                 }
-                SettingsPage.INBOX_CLEANUP -> {
-                    val available = model.source == InboxSource.PHONE
-                    OtpCleanupSettings(canReview = available, onReview = { onPage(SettingsPage.OTP_REVIEW) })
-                    SettingsLink(SettingsPage.BUSINESS_REVIEW.title, enabled = available) { onPage(SettingsPage.BUSINESS_REVIEW) }
-                }
+                SettingsPage.INBOX_CLEANUP -> InboxCleanupControls(model, onPage)
                 SettingsPage.PERMISSIONS -> PermissionsSettings(model)
-                SettingsPage.PRIVACY -> {
-                    val activity = LocalActivity.current
-                    if (activity != null) SettingsToggle("Hide in Recents", store.hideRecents) { store.hideInRecents(activity, it) }
-                    NotificationPrivacySettings { onPage(SettingsPage.PREVIEW_SENDERS) }
-                    ArchiveLockSetting(model.archiveLock, model::closeArchive)
-                }
+                SettingsPage.PRIVACY -> PrivacyControls(store, model) { onPage(SettingsPage.PREVIEW_SENDERS) }
+                SettingsPage.SENDING -> DeliveryReportsSetting()
                 else -> Unit
             }
         }
     }
+}
+
+@Composable
+internal fun PrivacyControls(store: AppearanceStore, model: InboxModel, showPreview: Boolean = false,
+    openSenders: () -> Unit) {
+    val activity = LocalActivity.current
+    if (activity != null) SettingsToggle("Hide in Recents", store.hideRecents) { store.hideInRecents(activity, it) }
+    if (showPreview) {
+        Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Recent apps", style = MaterialTheme.typography.labelLarge)
+                Text(if (store.hideRecents) "TextMan preview hidden" else "Messages · Cedar Couriers",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    NotificationPrivacySettings(showPreview, openSenders)
+    ArchiveLockSetting(model.archiveLock, model::closeArchive)
+}
+
+@Composable
+internal fun InboxCleanupControls(model: InboxModel, onPage: (SettingsPage) -> Unit) {
+    val available = model.source == InboxSource.PHONE
+    OtpCleanupSettings(canReview = available, onReview = { onPage(SettingsPage.OTP_REVIEW) })
+    SettingsLink(SettingsPage.BUSINESS_REVIEW.title, enabled = available) { onPage(SettingsPage.BUSINESS_REVIEW) }
 }
 
 @Composable

@@ -26,6 +26,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.organizer.readSmsBackupXml
 
 class BackupFileProvider : FileProvider()
 
@@ -34,6 +35,7 @@ internal data class RestoreResult(val added: Int, val existing: Int, val pending
 
 private const val FORMAT = "Folio SMS 1"
 private const val MAX_BYTES = 128L * 1024 * 1024
+private const val MAX_XML_BYTES = 8L * 1024 * 1024
 private const val MAX_MESSAGES = 250_000
 private const val MAX_FIELD = 1024 * 1024
 private val operations = Mutex()
@@ -105,8 +107,29 @@ private suspend fun inspect(file: File, visit: (Int, TextMessage) -> Unit = { _,
     }
 }
 
-internal class RestorePreview(val info: BackupInfo, internal val file: File) : AutoCloseable {
+internal class RestorePreview(val info: BackupInfo, internal val file: File, val xml: Boolean = false) : AutoCloseable {
     override fun close() { file.delete() }
+}
+
+private suspend fun writeSnapshot(file: File, records: suspend ((TextMessage) -> Unit) -> Unit): BackupInfo {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.outputStream().use { stream ->
+        val output = DigestOutputStream(stream.buffered(), digest)
+        val data = DataOutputStream(output)
+        data.writeUTF(FORMAT)
+        data.writeLong(System.currentTimeMillis())
+        var count = 0
+        records { sms ->
+            sms.write(data)
+            require(++count <= MAX_MESSAGES && data.size() <= MAX_BYTES)
+        }
+        data.writeByte(0)
+        output.on(false)
+        data.write(digest.digest())
+        data.flush()
+        stream.fd.sync()
+    }
+    return inspect(file)
 }
 
 internal class SmsBackup(context: Context) {
@@ -150,24 +173,7 @@ internal class SmsBackup(context: Context) {
     suspend fun create(): BackupInfo = serialized {
         val temp = File.createTempFile("folio-", ".tmp", local.parentFile)
         try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            temp.outputStream().use { stream ->
-                val output = DigestOutputStream(stream.buffered(), digest)
-                val data = DataOutputStream(output)
-                data.writeUTF(FORMAT)
-                data.writeLong(System.currentTimeMillis())
-                var count = 0
-                phoneMessages { sms ->
-                    sms.write(data)
-                    require(++count <= MAX_MESSAGES && data.size() <= MAX_BYTES)
-                }
-                data.writeByte(0)
-                output.on(false)
-                data.write(digest.digest())
-                data.flush()
-                stream.fd.sync()
-            }
-            val info = inspect(temp)
+            val info = writeSnapshot(temp, ::phoneMessages)
             check(canRead())
             Files.move(temp.toPath(), local.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             info
@@ -203,7 +209,22 @@ internal class SmsBackup(context: Context) {
         try {
             val source = if (uri == null) local.inputStream() else checkNotNull(app.contentResolver.openInputStream(uri))
             source.use { copyBounded(it, copy) }
-            RestorePreview(inspect(copy), copy)
+            // The native snapshot starts with the two-byte length of its format name.
+            if (uri == null || copy.inputStream().use { it.read() } == 0) {
+                RestorePreview(inspect(copy), copy)
+            } else {
+                require(copy.length() in 1..MAX_XML_BYTES)
+                val messages = requireNotNull(readSmsBackupXml(copy.readBytes()))
+                val info = writeSnapshot(copy) { write ->
+                    for (sms in messages) {
+                        currentCoroutineContext().ensureActive()
+                        val type = if (sms.outgoing) Sms.MESSAGE_TYPE_SENT else Sms.MESSAGE_TYPE_INBOX
+                        val flags = (if (sms.read) 1 else 0) or (if (sms.locked) 2 else 0)
+                        write(TextMessage(type, sms.receivedAt, sms.sentAt, sms.address, sms.body, flags))
+                    }
+                }
+                RestorePreview(info, copy, xml = true)
+            }
         } catch (failure: Exception) {
             copy.delete()
             throw failure

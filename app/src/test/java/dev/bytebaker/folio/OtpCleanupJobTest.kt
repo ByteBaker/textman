@@ -16,10 +16,44 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.util.concurrent.TimeUnit
+import uniffi.organizer.openPhoneInbox
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class OtpCleanupJobTest {
+    @Test fun hourlyExpiryCanKeepOlderOtpsAndStarredMessages() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        app.getSharedPreferences("otp_cleanup", 0).edit().putLong("days", 7).commit()
+        val schedule = OtpCleanupSchedule(app)
+        assertEquals(OtpExpiry(OtpRetention.WEEK), schedule.expiry)
+        val enabledAt = 100_000L
+        val hour = TimeUnit.HOURS.toMillis(1)
+        assertTrue(schedule.setRetention(OtpRetention.HOUR, newOnly = true, now = enabledAt))
+        assertTrue(schedule.setRetention(OtpRetention.SIX_HOURS, newOnly = true, now = enabledAt + 10))
+        assertTrue(schedule.setRetention(OtpRetention.HOUR, newOnly = true, now = enabledAt + 20))
+        assertEquals(OtpExpiry(OtpRetention.HOUR, enabledAt), OtpCleanupSchedule(app).expiry)
+
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "EXSHOP", "OTP: 041728", enabledAt - 1, Sms.MESSAGE_TYPE_INBOX, 0)
+            provider.add(2, "EXSHOP", "OTP: 048298", enabledAt, Sms.MESSAGE_TYPE_INBOX, 0)
+            provider.add(3, "EXSHOP", "OTP: 041725", enabledAt, Sms.MESSAGE_TYPE_INBOX, 0)
+            provider.add(4, "EXSHOP", "OTP: 079021", enabledAt + 1, Sms.MESSAGE_TYPE_INBOX, 0)
+            val phone = PhoneSmsStore(app)
+            openPhoneInbox(phone.read(), "").use { inbox ->
+                assertTrue(inbox.setStars(listOf(3L), true))
+                assertEquals(setOf(1L, 2L, 4L), inbox.otpCandidates(Long.MAX_VALUE).map { it.id }.toSet())
+                assertEquals(setOf(1L, 2L, 4L), inbox.businessCleanupCandidates().map { it.id }.toSet())
+                app.getSharedPreferences("phone", 0).edit().putString("changes", inbox.phoneChanges()).commit()
+            }
+            assertEquals(0, schedule.clean(enabledAt + hour - 1))
+            assertEquals(1, schedule.clean(enabledAt + hour))
+            assertEquals(setOf(1L, 3L, 4L), phone.read().map { it.id }.toSet())
+        }
+    }
+
     @Test fun cleanupProtectsAnArchivedAliasEvenIfTheOldSpellingIsAbsent() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)

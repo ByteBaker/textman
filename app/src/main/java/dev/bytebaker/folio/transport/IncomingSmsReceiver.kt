@@ -145,27 +145,29 @@ internal class IncomingSmsJournal(private val app: Context) : SQLiteOpenHelper(a
 }
 
 internal fun IncomingSmsJournal.flushAndNotify(context: Context, keepRunning: () -> Boolean = { true }) {
-    var regular: Pair<SmsArrival, ArrivalNotice>? = null
-    var otp: OtpArrival? = null
+    val arrivals = LinkedHashMap<Pair<String, Boolean>, Pair<SmsArrival, ArrivalNotice>>()
     flush(onDelivered = { sms ->
         runCatching {
             if (!context.isBlockedSender(sms.address)) {
                 val notice = arrivalNotice(sms.address, sms.body)
                 if (notice.category != Category.PROMOTIONS) {
-                    val code = notice.otp
-                    if (code == null) regular = sms to notice else otp = OtpArrival(sms, code, notice.delivery)
+                    val sender = PrivateMessageNotifications.senderTag(context, sms.address)
+                    // Private previews share one slot, so publish the newest arrival last.
+                    val slot = sender to (notice.otp != null)
+                    arrivals.remove(slot)
+                    arrivals[slot] = sms to notice
                 }
             }
         }
     }, keepRunning = keepRunning)
     if (!keepRunning() || !context.holdsSmsRole()) return
-    regular?.let { (sms, notice) ->
+    for ((sms, notice) in arrivals.values) {
         runCatching {
-            PrivateMessageNotifications.post(context, sms = sms, transaction = notice.transaction,
-                ticket = notice.ticket, delivery = notice.delivery)
+            val otp = notice.otp?.let { OtpArrival(sms, it, notice.delivery) }
+            PrivateMessageNotifications.post(context, otp = otp, sms = sms, transaction = notice.transaction,
+                ticket = notice.ticket, delivery = notice.delivery, missedCall = notice.missedCall)
         }
     }
-    otp?.let { runCatching { PrivateMessageNotifications.post(context, it) } }
 }
 
 private fun scheduleRecovery(context: Context) {

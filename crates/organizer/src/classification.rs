@@ -1,4 +1,5 @@
 use crate::delivery::{DeliveryPreview, delivery_preview};
+use crate::missed_call::{MissedCallPreview, missed_call_preview};
 use crate::rail::{TicketPreview, ticket_preview};
 use crate::transaction::{TransactionPreview, transaction_preview};
 use regex::{Regex, RegexSet, RegexSetBuilder};
@@ -228,6 +229,7 @@ pub struct ArrivalNotice {
     pub transaction: Option<TransactionPreview>,
     pub ticket: Option<TicketPreview>,
     pub delivery: Option<DeliveryPreview>,
+    pub missed_call: Option<MissedCallPreview>,
 }
 
 #[uniffi::export]
@@ -262,12 +264,23 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
     } else {
         None
     };
+    let missed_call = if category != Category::Promotions
+        && otp.is_none()
+        && ticket.is_none()
+        && delivery.is_none()
+        && transaction.is_none()
+    {
+        missed_call_preview(&address, &body)
+    } else {
+        None
+    };
     ArrivalNotice {
         category,
         otp,
         transaction,
         ticket,
         delivery,
+        missed_call,
     }
 }
 

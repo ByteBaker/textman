@@ -16,9 +16,13 @@ import uniffi.organizer.otpCleanupCandidates
 import uniffi.organizer.savedArchivedSenders
 import java.util.concurrent.TimeUnit
 
-internal enum class OtpRetention(val days: Long, val label: String) {
-    OFF(0, "Off"), DAY(1, "After 1 day"), WEEK(7, "After 7 days"),
-    MONTH(30, "After 30 days"), QUARTER(90, "After 90 days"),
+internal enum class OtpRetention(val hours: Long, val label: String) {
+    OFF(0, "Off"), HOUR(1, "After 1 hour"), SIX_HOURS(6, "After 6 hours"), DAY(24, "After 1 day"),
+    WEEK(7L * 24, "After 7 days"), MONTH(30L * 24, "After 30 days"), QUARTER(90L * 24, "After 90 days"),
+}
+
+internal data class OtpExpiry(val retention: OtpRetention, val startsAt: Long = 0L) {
+    val newOnly get() = startsAt > 0
 }
 
 internal class OtpCleanupSchedule(private val app: Context) {
@@ -26,40 +30,51 @@ internal class OtpCleanupSchedule(private val app: Context) {
     private val phonePrefs = app.getSharedPreferences("phone", Context.MODE_PRIVATE)
     private val scheduler = app.getSystemService(JobScheduler::class.java)
 
-    val retention: OtpRetention get() = OtpRetention.entries.firstOrNull { it.days == prefs.getLong("days", 0) }
-        ?: OtpRetention.OFF
+    val expiry: OtpExpiry get() = synchronized(prefs) {
+        val hours = prefs.getLong("hours", prefs.getLong("days", 0) * 24)
+        val retention = OtpRetention.entries.firstOrNull { it.hours == hours } ?: OtpRetention.OFF
+        OtpExpiry(retention, prefs.getLong("starts_at", 0))
+    }
+    val retention get() = expiry.retention
 
-    fun setRetention(value: OtpRetention): Boolean = synchronized(prefs) {
-        if (value != OtpRetention.OFF && !schedule()) return@synchronized false
-        val stored = prefs.edit().putLong("days", value.days).commit()
+    fun setRetention(value: OtpRetention, newOnly: Boolean = false, now: Long = System.currentTimeMillis()): Boolean = synchronized(prefs) {
+        val previous = expiry
+        val startsAt = if (value != OtpRetention.OFF && newOnly) previous.startsAt.takeIf { it > 0 } ?: now else 0
+        if (value != OtpRetention.OFF && !schedule(value)) return@synchronized false
+        val stored = prefs.edit().putLong("hours", value.hours).putLong("starts_at", startsAt).remove("days").commit()
         if (value == OtpRetention.OFF && stored) scheduler.cancel(JOB_ID)
+        if (!stored) {
+            if (previous.retention == OtpRetention.OFF) scheduler.cancel(JOB_ID) else schedule(previous.retention)
+        }
         stored
     }
 
     fun ensureScheduled() = synchronized(prefs) {
-        if (retention != OtpRetention.OFF) schedule()
+        val current = retention
+        if (current != OtpRetention.OFF) schedule(current)
     }
 
-    private fun schedule(): Boolean = try {
-        scheduler.getPendingJob(JOB_ID) != null || scheduler.schedule(
+    private fun schedule(retention: OtpRetention): Boolean = try {
+        val interval = if (retention.hours < 24) TimeUnit.MINUTES.toMillis(15) else TimeUnit.HOURS.toMillis(6)
+        scheduler.getPendingJob(JOB_ID)?.intervalMillis == interval || scheduler.schedule(
             JobInfo.Builder(JOB_ID, ComponentName(app, OtpCleanupJob::class.java))
-                .setPeriodic(TimeUnit.HOURS.toMillis(6)).setPersisted(true).build(),
+                .setPeriodic(interval).setPersisted(true).build(),
         ) == JobScheduler.RESULT_SUCCESS
     } catch (_: RuntimeException) {
         false
     }
 
     suspend fun clean(now: Long = System.currentTimeMillis()): Int = withContext(Dispatchers.IO) {
-        val policy = retention
-        if (policy == OtpRetention.OFF || !OtpReviewStore(app).canDelete()) return@withContext 0
+        val policy = expiry
+        if (policy.retention == OtpRetention.OFF || !OtpReviewStore(app).canDelete()) return@withContext 0
         val saved = phonePrefs.getString("changes", null).orEmpty()
         val store = PhoneSmsStore(app)
-        val cutoff = now - TimeUnit.DAYS.toMillis(policy.days)
-        val messages = store.readUnlockedIncomingThrough(cutoff)
+        val cutoff = now - TimeUnit.HOURS.toMillis(policy.retention.hours)
+        val messages = store.readUnlockedIncomingThrough(cutoff, policy.startsAt)
         val aliases = PhoneNumberGrouping.read(app).aliases(messages, savedArchivedSenders(saved))
         val eligible = otpCleanupCandidates(messages, saved, cutoff, aliases)
         store.deleteSelected(eligible) {
-            retention == policy && phonePrefs.getString("changes", null).orEmpty() == saved
+            expiry == policy && phonePrefs.getString("changes", null).orEmpty() == saved
         }
     }
 

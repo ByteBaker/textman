@@ -18,21 +18,28 @@ internal enum class SendStatus(val label: String) {
 }
 
 internal data class ComposeEntry(val id: String, val recipient: String, val body: String, val sim: Int,
-    val parts: Int, val providerId: Long?, val status: SendStatus, val started: Long = 0, val due: Long = 0)
+    val parts: Int, val providerId: Long?, val status: SendStatus, val started: Long = 0, val due: Long = 0,
+    val reportsRequested: Boolean = false)
 
 /** A tap claims a draft once. Missing modem acknowledgements never arm it for automatic retry. */
-internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DATABASE, null, 2), Closeable {
+internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DATABASE, null, 3), Closeable {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE attempt(id TEXT PRIMARY KEY, recipient TEXT NOT NULL, body TEXT NOT NULL,
             sim INTEGER NOT NULL DEFAULT -1, parts INTEGER NOT NULL DEFAULT 0, provider_id INTEGER,
             local_failure INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0,
-            needs_mirror INTEGER NOT NULL DEFAULT 0, scheduled_at INTEGER NOT NULL DEFAULT 0)""")
+            needs_mirror INTEGER NOT NULL DEFAULT 0, scheduled_at INTEGER NOT NULL DEFAULT 0,
+            reports_requested INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("""CREATE TABLE segment(attempt TEXT NOT NULL, part INTEGER NOT NULL, sent INTEGER,
             delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(attempt, part))""")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE attempt ADD COLUMN scheduled_at INTEGER NOT NULL DEFAULT 0")
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE attempt ADD COLUMN reports_requested INTEGER NOT NULL DEFAULT 0")
+            // Versions 1 and 2 requested a carrier report on every submitted part.
+            db.execSQL("UPDATE attempt SET reports_requested=1 WHERE parts>0")
+        }
     }
 
     fun draft(recipient: String, body: String, restoreId: String?): ComposeEntry {
@@ -85,7 +92,9 @@ internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DA
         db.beginTransaction()
         try {
             val changed = db.update("attempt", ContentValues().apply {
-                put("scheduled_at", 0L); put("started", System.currentTimeMillis()); put("parts", parts); put("recipient", entry.recipient); put("body", entry.body); put("sim", entry.sim)
+                put("scheduled_at", 0L); put("started", System.currentTimeMillis()); put("parts", parts)
+                put("recipient", entry.recipient); put("body", entry.body); put("sim", entry.sim)
+                put("reports_requested", if (entry.reportsRequested) 1 else 0)
             }, "id=? AND parts=0 AND local_failure=0 AND scheduled_at=?", arrayOf(entry.id, due.toString()))
             if (changed != 1) return false
             repeat(parts) { part ->
@@ -152,7 +161,7 @@ internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DA
 
     private fun attemptRows(table: String, filter: String, args: Array<String>? = null): Cursor =
         readableDatabase.rawQuery("""SELECT a.id,a.recipient,a.body,a.sim,a.parts,a.provider_id,a.local_failure,
-                COUNT(s.sent),COALESCE(SUM(s.sent=${Activity.RESULT_OK}),0),COALESCE(SUM(s.delivered),0),a.started,a.scheduled_at
+                COUNT(s.sent),COALESCE(SUM(s.sent=${Activity.RESULT_OK}),0),COALESCE(SUM(s.delivered),0),a.started,a.scheduled_at,a.reports_requested
             FROM $table a LEFT JOIN segment s ON s.attempt=a.id $filter""", args)
 
     private fun Cursor.entry(): ComposeEntry {
@@ -160,6 +169,7 @@ internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DA
         val failed = getInt(6) != 0
         val ok = getInt(8)
         val due = getLong(11)
+        val reportsRequested = getInt(12) != 0
         val status = when {
             due > 0 -> SendStatus.SCHEDULED
             parts == 0 -> if (failed) SendStatus.SCHEDULE_BLOCKED else SendStatus.DRAFT
@@ -167,11 +177,11 @@ internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DA
             getInt(7) != parts -> SendStatus.UNCONFIRMED
             ok == 0 -> SendStatus.FAILED
             ok != parts -> SendStatus.INCOMPLETE
-            getInt(9) == parts -> SendStatus.DELIVERED
+            reportsRequested && getInt(9) == parts -> SendStatus.DELIVERED
             else -> SendStatus.SENT
         }
         return ComposeEntry(getString(0), getString(1), getString(2), getInt(3), parts,
-            if (isNull(5)) null else getLong(5), status, getLong(10), due)
+            if (isNull(5)) null else getLong(5), status, getLong(10), due, reportsRequested)
     }
 
     fun drafts(): List<ComposeEntry> = unsent("", null)
@@ -181,6 +191,6 @@ internal class SmsOutbox(context: Context) : SQLiteOpenHelper(context, OUTBOX_DA
 
     private fun unsent(filter: String, args: Array<String>?): List<ComposeEntry> =
         readableDatabase.rawQuery("""SELECT id,recipient,body,sim,parts,provider_id,local_failure,
-            0,0,0,started,scheduled_at FROM attempt WHERE parts=0 AND body<>'' $filter ORDER BY rowid DESC""", args)
+            0,0,0,started,scheduled_at,reports_requested FROM attempt WHERE parts=0 AND body<>'' $filter ORDER BY rowid DESC""", args)
             .use { rows -> buildList { while (rows.moveToNext()) add(rows.entry()) } }
 }

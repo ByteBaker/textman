@@ -5,9 +5,44 @@ use std::{borrow::Cow, collections::HashMap};
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const INVALID: &str = "Invalid SMS backup";
 
-/// Read a UTF-8 SMS Backup & Restore file without following external references.
-/// IDs count all top-level records, including those skipped by this preview.
+#[derive(uniffi::Record)]
+pub struct XmlSms {
+    pub id: i64,
+    pub address: String,
+    pub body: String,
+    pub received_at: i64,
+    pub sent_at: i64,
+    pub outgoing: bool,
+    pub read: bool,
+    pub locked: bool,
+}
+
+#[uniffi::export]
+pub fn read_sms_backup_xml(bytes: Vec<u8>) -> Option<Vec<XmlSms>> {
+    read_xml(&bytes).ok()
+}
+
 pub fn read_backup(bytes: &[u8]) -> Result<Vec<Message>, &'static str> {
+    read_xml(bytes).map(|rows| {
+        rows.into_iter()
+            .map(|sms| {
+                PhoneSms {
+                    id: sms.id,
+                    address: sms.address,
+                    body: sms.body,
+                    time: sms.received_at,
+                    outgoing: sms.outgoing,
+                    unread: !sms.read,
+                }
+                .into()
+            })
+            .collect()
+    })
+}
+
+/// Read a UTF-8 SMS Backup & Restore file without following external references.
+/// IDs count all top-level records, including those skipped during import.
+fn read_xml(bytes: &[u8]) -> Result<Vec<XmlSms>, &'static str> {
     if bytes.len() > MAX_BYTES {
         return Err("Backup exceeds 8 MiB");
     }
@@ -87,7 +122,7 @@ fn xml_character(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..)
 }
 
-fn sms(id: i64, mut fields: HashMap<&str, Cow<'_, str>>) -> Result<Option<Message>, &'static str> {
+fn sms(id: i64, mut fields: HashMap<&str, Cow<'_, str>>) -> Result<Option<XmlSms>, &'static str> {
     if fields.get("s_chat").is_some_and(|chat| chat == "1") {
         return Ok(None);
     }
@@ -97,32 +132,44 @@ fn sms(id: i64, mut fields: HashMap<&str, Cow<'_, str>>) -> Result<Option<Messag
         2 => true,
         _ => return Ok(None),
     };
-    let unread = match field("read")?.as_ref() {
-        "0" => !outgoing,
-        "1" => false,
+    let read = match field("read")?.as_ref() {
+        "0" => false,
+        "1" => true,
         _ => return Err(INVALID),
     };
     let address = field("address")?;
     let body = field("body")?;
-    let time = field("date")?.parse().map_err(|_| INVALID)?;
-    if address.trim().is_empty()
-        || address.chars().count() > 256
-        || body.chars().count() > 16_384
-        || !(0..=253_402_300_799_999).contains(&time)
-    {
+    let received_at = timestamp(&field("date")?)?;
+    let sent_at = match fields.get("date_sent").map(Cow::as_ref) {
+        None | Some("null") => 0,
+        Some(value) => timestamp(value)?,
+    };
+    let locked = match fields.get("locked").map(Cow::as_ref) {
+        None | Some("0" | "null") => false,
+        Some("1") => true,
+        _ => return Err(INVALID),
+    };
+    if address.trim().is_empty() || address.chars().count() > 256 || body.chars().count() > 16_384 {
         return Err(INVALID);
     }
-    Ok(Some(
-        PhoneSms {
-            id,
-            address: address.into_owned(),
-            body: body.into_owned(),
-            time,
-            outgoing,
-            unread,
-        }
-        .into(),
-    ))
+    Ok(Some(XmlSms {
+        id,
+        address: address.into_owned(),
+        body: body.into_owned(),
+        received_at,
+        sent_at,
+        outgoing,
+        read,
+        locked,
+    }))
+}
+
+fn timestamp(raw: &str) -> Result<i64, &'static str> {
+    let value = raw.parse().map_err(|_| INVALID)?;
+    (0..=253_402_300_799_999)
+        .contains(&value)
+        .then_some(value)
+        .ok_or(INVALID)
 }
 
 #[cfg(test)]
@@ -161,6 +208,24 @@ mod tests {
         let rows = read_backup(xml.as_bytes()).unwrap();
         assert_eq!(rows[0].address, "JD-SHOPID-P");
         assert_eq!(rows[0].category, crate::Category::Promotions);
+    }
+
+    #[test]
+    fn xml_restore_keeps_provider_flags_and_both_dates() {
+        let row = SMS.replace(" read=", " date_sent=\"1700000000000\" locked=\"1\" read=");
+        let xml = format!("<smses>{row}{SMS}<mms/></smses>");
+        let rows = read_sms_backup_xml(xml.into_bytes()).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].received_at, 1_700_000_000_123);
+        assert_eq!(rows[0].sent_at, 1_700_000_000_000);
+        assert!(rows[0].locked);
+        assert!(!rows[0].read);
+        assert_eq!(rows[1].sent_at, 0);
+        assert!(!rows[1].locked);
+        assert!(
+            read_sms_backup_xml(format!("<smses>{row}<sms type='1'/></smses>").into_bytes())
+                .is_none()
+        );
     }
 
     #[test]

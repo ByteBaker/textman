@@ -1,11 +1,18 @@
 package dev.bytebaker.folio
 
+import java.util.Locale
 import uniffi.organizer.businessSenderId
+
+private val registeredAddress = Regex("^[A-Za-z]{2}-([A-Za-z0-9]{2,6})(?:-[PpSsTtGg])?$")
+
+internal fun registeredSenderId(address: String): String? =
+    registeredAddress.matchEntire(address.trim())?.groupValues?.get(1)
 
 // Rust strips carrier prefixes and category suffixes. See docs/parity.md for the alias sources.
 private val senderNames = buildMap {
     fun brand(name: String, vararg ids: String) = ids.forEach { put(it, name) }
-    brand("Paytm", "PAYTM", "PAYTMB", "PAYTMC", "PAYTMH", "PAYTMI", "PAYTMM", "MPAYTM", "IPAYTM")
+    brand("Paytm", "PAYTM", "PAYTMB", "PAYTMC", "PAYTMH", "PAYTMI", "PAYTMM", "MPAYTM", "IPAYTM",
+        "BPAYTM", "FPAYTM", "ONECOM", "VPAYTM")
     brand("Famizi", "FAMIZI")
     brand("FamApp", "FAMAPP", "FAMPAY")
     brand("Airtel", "AIRTEL", "AIRINF", "AIRTLA")
@@ -55,7 +62,7 @@ private val senderNames = buildMap {
         "JIOIMP", "JIOINF", "JIOKBC", "JIOLBS", "JIOMCC", "JIOMET", "JIOMRT", "JIONET",
         "JIONEW", "JIONPR", "JIOPAGE", "JIOPAGES", "JIOPAY", "JIOPBL", "JIOPBS", "JIORET",
         "JIORLY", "JIOSHP", "JIOSLP", "JIOSVC", "JIOSVY", "JIOTLK", "JIOTMT", "JIOVOC", "JIOWLT",
-        "JPRIME", "MYJIO", "RELIJC",
+        "JPRIME", "MYJIO", "RELIJC", "ISOCOP", "LYFHLP", "LYFSVC", "MGETIT", "NAMSTE", "REGINF", "RILINF",
     )
     brand("Karur Vysya Bank", "KVBANK")
     brand("Kotak Mahindra Bank", "KOTAKB")
@@ -75,7 +82,7 @@ private val senderNames = buildMap {
         "ATMSBI", "CBSSBI", "SBBJNB", "SBEPAY", "SBHINB", "SBIAPP", "SBIATM", "SBIBNK",
         "SBIINB", "SBIINF", "SBIKYC", "SBIONB", "SBIOTP", "SBIPAY", "SBIPBS", "SBIPOS",
         "SBIPSG", "SBIREG", "SBISEC", "SBISME", "SBISOC", "SBIUPI", "SBIWAL", "SBIWEB",
-        "SBMINB", "SBPINB", "SBSSBI", "SBTINB", "SBYONO",
+        "SBMINB", "SBPINB", "SBSSBI", "SBTINB", "SBYONO", "ATMSMS", "CCRSBI", "CSDSBI", "CTDSBI", "DBPSBI", "FIDSBI",
     )
     brand("Swiggy", "SWIGGY")
     brand("Uber", "UBER", "UBERIN")
@@ -95,8 +102,9 @@ private val senderNames = buildMap {
     brand("Cleartrip", "CLRTRP")
     brand("Clove Dental", "CLOVED")
     brand("Crownit", "CROWNT")
-    brand("Delhivery", "DLHVRY", "DELHIVERY")
-    brand("DTDC", "DTDC")
+    brand("Delhivery", "DLHVRY", "DELHIVERY", "DELVRY", "DLDRCT")
+    brand("DTDC", "DTDC", "DTDCAP", "DTDCBL", "DTDCBR", "DTDCCM", "DTDCCR", "DTDCDZ", "DTDCFA",
+        "DTDCIL", "DTDCIN", "DTDCOT", "DTDCPL", "DTDCPR", "DTDCSC", "DTDCSP", "DTDCTR", "DTDCWL")
     brand("Domino’s", "DOMINO")
     brand("Ekart", "EKARTL")
     brand("Eureka Forbes", "EUREKA")
@@ -105,7 +113,7 @@ private val senderNames = buildMap {
     brand("GyFTR", "GYFTRR")
     brand("Income Tax Department", "ITDCPC")
     brand("Indian Bank", "INDBNK")
-    brand("IndiGo", "INDIGO")
+    brand("IndiGo", "INDIGO", "INDOFF", "KACHNG")
     brand("Karnataka e-Governance", "MOBKAR")
     brand("Liberty General Insurance", "LIBGEN")
     brand("LIC", "LICIND")
@@ -117,17 +125,22 @@ private val senderNames = buildMap {
     brand("PharmEasy", "PHEASY", "PHRMSY")
     brand("Rapido", "RAPIDO")
     brand("Shadowfax", "SFXDEL", "SFXEXP", "SFXREV")
-    brand("Shiprocket", "SHIPROCKET")
+    brand("Shiprocket", "SHIPROCKET", "SHIPRO", "SHIPRT", "SHIPRX", "SHPRKT")
+    brand("Xpressbees", "XBALRT", "XBINFO", "XPBEES")
     brand("Tata 1mg", "IONEMG")
     brand("Tata CLiQ", "MYCLIQ")
     brand("TVS Motor", "TVSMOT", "TVSMTR")
     brand("United India Insurance", "UIICHO")
     brand("VAHAN", "VAAHAN")
-    brand("Xpressbees", "XPBEES")
 }
 
-internal fun businessSenderName(address: String): String? =
-    businessSenderId(address)?.let { senderNames[it] ?: it }
+internal fun businessSenderName(address: String): String? = businessSenderId(address)?.let { id ->
+    knownBusinessSenderName(address) ?: if (id == "INDIGO") registeredSenderId(address) ?: address.trim() else id
+}
 
-internal fun knownBusinessSenderName(address: String): String? =
-    businessSenderId(address)?.let(senderNames::get)
+internal fun knownBusinessSenderName(address: String): String? {
+    val raw = registeredSenderId(address) ?: address.trim()
+    val header = raw.uppercase(Locale.ROOT)
+    // The registry's INDIGO is the airline. A case variant can belong to someone else.
+    return if (header == "INDIGO" && raw != header) null else senderNames[header]
+}

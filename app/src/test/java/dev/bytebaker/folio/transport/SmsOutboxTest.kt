@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit
 import android.telephony.SubscriptionManager
 import androidx.test.core.app.ActivityScenario
 import dev.bytebaker.folio.MainActivity
+import dev.bytebaker.folio.deliveryReportsEnabled
+import dev.bytebaker.folio.setDeliveryReportsEnabled
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +42,7 @@ class SmsOutboxTest {
         var removeSimAfterInsert = false
         val submissions = mutableListOf<Pair<String, Int>>()
         override fun ownsProviderWrites() = owns
+        override fun requestsDeliveryReports() = true
         override fun available(sim: Int) = sim in sims
         override fun split(entry: ComposeEntry) = parts
         override fun insertOutbox(entry: ComposeEntry): Long {
@@ -112,6 +115,24 @@ class SmsOutboxTest {
             assertEquals(7, entry.sim)
             assertEquals(SendStatus.DRAFT, entry.status)
             assertTrue(store.schedule(entry, 1_000L))
+        }
+    }
+
+    @Test fun reportsAreOptInForBothSingleAndMultipartRadioDispatch() {
+        ShadowSubscriptionManager.setDefaultSmsSubscriptionId(7)
+        val platform = shadowOf(app.getSystemService(SmsManager::class.java).createForSubscriptionId(7))
+        val radio = DeviceRadio(app)
+        assertFalse(app.deliveryReportsEnabled())
+        for (enabled in listOf(false, true)) {
+            app.setDeliveryReportsEnabled(enabled)
+            assertEquals(enabled, radio.requestsDeliveryReports())
+            val entry = ComposeEntry("fixture-$enabled", "+15550101", "OneTwo", 7, 2, null, SendStatus.UNCONFIRMED,
+                reportsRequested = radio.requestsDeliveryReports())
+            radio.submit(entry, listOf("One"))
+            assertEquals(enabled, platform.lastSentTextMessageParams.deliveryIntent != null)
+            radio.submit(entry, listOf("One", "Two"))
+            val callbacks = platform.lastSentMultipartTextMessageParams.deliveryIntents
+            if (enabled) assertEquals(2, callbacks.size) else assertNull(callbacks)
         }
     }
 

@@ -8,6 +8,7 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -17,6 +18,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,12 +40,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import java.util.Locale
 import kotlin.math.roundToInt
 
 internal enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
+internal enum class InterfaceStyle(val label: String) { CLASSIC("Classic"), MODERN("Modern") }
 internal enum class Accent { BLUE, FOREST, INDIGO }
 
 internal enum class MessageTextSize(val label: String, val offset: Int) {
@@ -51,6 +55,8 @@ internal enum class MessageTextSize(val label: String, val offset: Int) {
 }
 
 internal val LocalMessageTextSize = staticCompositionLocalOf { MessageTextSize.STANDARD }
+internal val LocalInterfaceStyle = staticCompositionLocalOf { InterfaceStyle.CLASSIC }
+internal val LocalSenderLogos = staticCompositionLocalOf { false }
 
 private const val LAST_HUE = 359f
 internal fun spectrumColor(hue: Float): Color = Color.hsv(hue, 0.9f, 0.95f)
@@ -104,6 +110,48 @@ private val night = darkColorScheme(
     inversePrimary = Color(0xFF315F4E),
 )
 
+private val modernPaper = lightColorScheme(
+    primary = Color(0xFF285F43), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD6EDDC), onPrimaryContainer = Color(0xFF1B402B),
+    secondary = Color(0xFF4A6253), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE0E9DC), onSecondaryContainer = Color(0xFF273D30),
+    tertiary = Color(0xFF5D566E), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFEAE1F5), onTertiaryContainer = Color(0xFF393049),
+    background = Color(0xFFFAFAF5), onBackground = Color(0xFF1C2520),
+    surface = Color(0xFFFAFAF5), onSurface = Color(0xFF1C2520), onSurfaceVariant = Color(0xFF4C5A51),
+    surfaceVariant = Color(0xFFE3E9E0), surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF1F4ED), surfaceContainer = Color(0xFFECF0E8),
+    surfaceContainerHigh = Color(0xFFE7EBE3), surfaceContainerHighest = Color(0xFFE2E7DF),
+    outline = Color(0xFF758176), outlineVariant = Color(0xFFD3DBD0),
+    inverseSurface = Color(0xFF28332C), inverseOnSurface = Color(0xFFF1F6EF), inversePrimary = Color(0xFFA1D5B0),
+    surfaceTint = Color(0xFF285F43),
+)
+
+private val modernNight = darkColorScheme(
+    primary = Color(0xFFA1D5B0), onPrimary = Color(0xFF153B25),
+    primaryContainer = Color(0xFF2D4C39), onPrimaryContainer = Color(0xFFDEF2E1),
+    secondary = Color(0xFFB3CCBB), onSecondary = Color(0xFF23392B),
+    secondaryContainer = Color(0xFF35463B), onSecondaryContainer = Color(0xFFD9E9DD),
+    tertiary = Color(0xFFD0C2E1), onTertiary = Color(0xFF332C41),
+    tertiaryContainer = Color(0xFF493F55), onTertiaryContainer = Color(0xFFF1E9F8),
+    background = Color(0xFF1B231F), onBackground = Color(0xFFE4EBE4),
+    surface = Color(0xFF1B231F), onSurface = Color(0xFFE4EBE4), onSurfaceVariant = Color(0xFFB9C9BD),
+    surfaceVariant = Color(0xFF354039), surfaceContainerLowest = Color(0xFF151C18),
+    surfaceContainerLow = Color(0xFF222C26), surfaceContainer = Color(0xFF29352E),
+    surfaceContainerHigh = Color(0xFF303D35), surfaceContainerHighest = Color(0xFF39473E),
+    outline = Color(0xFF91A095), outlineVariant = Color(0xFF414F46),
+    inverseSurface = Color(0xFFE4EBE4), inverseOnSurface = Color(0xFF2D3831), inversePrimary = Color(0xFF285F43),
+    surfaceTint = Color(0xFFA1D5B0),
+)
+
+private val modernShapes = Shapes(
+    extraSmall = RoundedCornerShape(5.dp),
+    small = RoundedCornerShape(9.dp),
+    medium = RoundedCornerShape(13.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(23.dp),
+)
+
 private fun contrast(a: Color, b: Color): Float {
     val first = a.luminance()
     val second = b.luminance()
@@ -129,6 +177,8 @@ internal class AppearanceStore(context: Context) {
     private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     var mode by mutableStateOf(ThemeMode.SYSTEM)
         private set
+    var interfaceStyle by mutableStateOf(InterfaceStyle.CLASSIC)
+        private set
     var accent by mutableStateOf(Accent.BLUE)
         private set
     var customAccent by mutableStateOf<Int?>(null)
@@ -137,23 +187,37 @@ internal class AppearanceStore(context: Context) {
         private set
     var hideRecents by mutableStateOf(false)
         private set
+    private var senderLogoPreference by mutableStateOf<Boolean?>(null)
+    val senderLogos: Boolean
+        get() = senderLogoPreference ?: (interfaceStyle == InterfaceStyle.MODERN)
 
     init { reload() }
 
     fun reload() {
         mode = ThemeMode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: ThemeMode.SYSTEM
+        interfaceStyle = InterfaceStyle.entries.firstOrNull { it.name == prefs.getString("interface_style", null) }
+            ?: InterfaceStyle.CLASSIC
         accent = Accent.entries.firstOrNull { it.name == prefs.getString("accent", null) } ?: Accent.BLUE
         customAccent = if (prefs.contains("accent_rgb")) prefs.getInt("accent_rgb", 0) or 0xFF000000.toInt() else null
         textSize = MessageTextSize.entries.firstOrNull { it.name == prefs.getString("message_text_size", null) }
             ?: MessageTextSize.STANDARD
         hideRecents = prefs.getBoolean("hide_recents", false)
+        senderLogoPreference = if (prefs.contains("sender_logos")) prefs.getBoolean("sender_logos", false) else null
     }
 
     fun chooseMode(value: ThemeMode) {
         mode = value
         prefs.edit { putString("mode", value.name) }
     }
-    fun pickerColor(): Color = customAccent?.let(::Color) ?: presetPalette(false, accent).primary
+    fun chooseInterfaceStyle(value: InterfaceStyle) {
+        interfaceStyle = value
+        prefs.edit { putString("interface_style", value.name) }
+    }
+    fun chooseSenderLogos(value: Boolean) {
+        senderLogoPreference = value
+        prefs.edit { putBoolean("sender_logos", value) }
+    }
+    fun pickerColor(): Color = customAccent?.let(::Color) ?: basePalette(false, accent).primary
 
     fun previewAccent(color: Color) {
         customAccent = color.toArgb()
@@ -180,16 +244,24 @@ internal class AppearanceStore(context: Context) {
     }
 
     fun palette(dark: Boolean): ColorScheme {
-        val seed = customAccent?.let(::Color) ?: return presetPalette(dark, accent)
-        val base = presetPalette(dark, Accent.BLUE)
+        val seed = customAccent?.let(::Color) ?: return basePalette(dark, accent)
+        val base = basePalette(dark, Accent.BLUE)
         val surfaces = listOf(base.surface, base.surfaceContainerLow, base.surfaceContainer, base.surfaceContainerHigh)
         val background = if (dark) surfaces.maxBy { it.luminance() } else surfaces.minBy { it.luminance() }
         val primary = accentTone(seed, background)
         val container = lerp(base.surface, seed, if (dark) 0.23f else 0.16f)
+        val containerInk = if (dark && contrast(base.onPrimaryContainer, container) >= 4.5f) {
+            base.onPrimaryContainer
+        } else readableInk(container)
         return base.copy(primary = primary, onPrimary = readableInk(primary),
-            primaryContainer = container, onPrimaryContainer = if (dark) base.onPrimaryContainer else readableInk(container),
+            primaryContainer = container, onPrimaryContainer = containerInk,
             inversePrimary = accentTone(seed, base.inverseSurface), surfaceTint = primary)
     }
+
+    private fun basePalette(dark: Boolean, accent: Accent): ColorScheme =
+        if (interfaceStyle == InterfaceStyle.MODERN) {
+            if (dark) modernNight else modernPaper
+        } else presetPalette(dark, accent)
 
     private fun presetPalette(dark: Boolean, accent: Accent): ColorScheme {
         val base = if (dark) night else paper
@@ -235,7 +307,8 @@ internal fun FolioTheme(
     content: @Composable () -> Unit,
 ) {
     val dark = appearance.dark(isSystemInDarkTheme())
-    val palette = remember(dark, appearance.accent, appearance.customAccent) { appearance.palette(dark) }
+    val style = appearance.interfaceStyle
+    val palette = remember(dark, style, appearance.accent, appearance.customAccent) { appearance.palette(dark) }
     val view = LocalView.current
     val window = LocalActivity.current?.window?.takeIf { styleWindow }
     DisposableEffect(window, view, palette.surface, dark) {
@@ -255,8 +328,13 @@ internal fun FolioTheme(
         }
         onDispose { }
     }
-    CompositionLocalProvider(LocalMessageTextSize provides appearance.textSize) {
-        MaterialTheme(colorScheme = palette, content = content)
+    CompositionLocalProvider(
+        LocalMessageTextSize provides appearance.textSize,
+        LocalInterfaceStyle provides style,
+        LocalSenderLogos provides appearance.senderLogos,
+    ) {
+        MaterialTheme(colorScheme = palette, shapes = if (style == InterfaceStyle.MODERN) modernShapes else MaterialTheme.shapes,
+            content = content)
     }
 }
 
@@ -269,19 +347,76 @@ internal fun AppearanceScreen(store: AppearanceStore, onBack: () -> Unit) {
     }
     HorizontalDivider()
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("Appearance", style = MaterialTheme.typography.titleMedium)
-        FlowRow(Modifier.selectableGroup()) {
-            ThemeMode.entries.forEach { mode ->
-                Choice(mode.label, store.mode == mode, { store.chooseMode(mode) })
-            }
+        AppearanceControls(store)
+    }
+}
+
+@Composable
+internal fun AppearanceControls(store: AppearanceStore, showPreview: Boolean = true) {
+    Text("Layout", style = MaterialTheme.typography.titleMedium)
+    FlowRow(Modifier.selectableGroup()) {
+        InterfaceStyle.entries.forEach { style ->
+            Choice(style.label, store.interfaceStyle == style, { store.chooseInterfaceStyle(style) })
         }
-        Text("Accent", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
-        AccentSpectrum(store)
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("Message text size", style = MaterialTheme.typography.titleMedium)
-        FlowRow(Modifier.selectableGroup()) {
-            MessageTextSize.entries.forEach { size ->
-                Choice(size.label, store.textSize == size, { store.chooseTextSize(size) })
+    }
+    if (showPreview) AppearancePreview()
+    Text("Color mode", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
+    FlowRow(Modifier.selectableGroup()) {
+        ThemeMode.entries.forEach { mode ->
+            Choice(mode.label, store.mode == mode, { store.chooseMode(mode) })
+        }
+    }
+    Text("Accent", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
+    AccentSpectrum(store)
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Text("Message text size", style = MaterialTheme.typography.titleMedium)
+    FlowRow(Modifier.selectableGroup()) {
+        MessageTextSize.entries.forEach { size ->
+            Choice(size.label, store.textSize == size, { store.chooseTextSize(size) })
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().toggleable(store.senderLogos, role = Role.Switch, onValueChange = store::chooseSenderLogos)
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Business sender logos", Modifier.weight(1f))
+        Switch(checked = store.senderLogos, onCheckedChange = null)
+    }
+}
+
+@Composable
+internal fun AppearancePreview() {
+    val colors = MaterialTheme.colorScheme
+    val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
+    val offset = LocalMessageTextSize.current.offset
+    val bubble = colors.messageColors(colors.isDarkPalette, outgoing = true, selected = false)
+    val senderLogos = LocalSenderLogos.current
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = if (modern) MaterialTheme.shapes.large else RoundedCornerShape(8.dp),
+        color = if (modern) colors.surfaceContainerLow else colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(36.dp).background(colors.primaryContainer, if (modern) RoundedCornerShape(11.dp) else CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (senderLogos) "✦" else "CC", color = colors.onPrimaryContainer)
+                }
+                Column {
+                    Text("Cedar Couriers", style = MaterialTheme.typography.titleSmall,
+                        fontSize = (16 + offset).sp, color = colors.onSurface)
+                    Text("Your parcel is out for delivery", fontSize = (13 + offset).sp,
+                        color = colors.inboxPreviewColor(false))
+                }
+            }
+            Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.medium,
+                color = bubble.background, contentColor = bubble.body) {
+                Text("Thanks, I’ll be home.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = (15 + offset).sp)
             }
         }
     }
