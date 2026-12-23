@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -18,13 +19,15 @@ import dev.bytebaker.folio.R
 import dev.bytebaker.folio.businessSenderName
 import dev.bytebaker.folio.isBlockedSender
 import dev.bytebaker.folio.isLockedArchiveSender
+import dev.bytebaker.folio.knownBusinessSenderName
 import dev.bytebaker.folio.smsSenderName
+import uniffi.organizer.DeliveryPreview
 import uniffi.organizer.TicketKind
 import uniffi.organizer.TicketPreview
 import uniffi.organizer.TransactionKind
 import uniffi.organizer.TransactionPreview
 
-internal data class OtpArrival(val sms: SmsArrival, val code: String)
+internal data class OtpArrival(val sms: SmsArrival, val code: String, val delivery: DeliveryPreview? = null)
 
 internal object PrivateMessageNotifications {
     internal const val CHANNEL = "received_messages"
@@ -34,10 +37,15 @@ internal object PrivateMessageNotifications {
     private const val MESSAGE_KEY = "message_key"
     private val postedKeys = mutableMapOf<Int, String?>()
 
-    private data class Summary(val title: String, val text: String, val publicTitle: String = "New message")
+    private data class Summary(
+        val title: String,
+        val text: String,
+        val publicTitle: String = "New message",
+        val courierPhone: String? = null,
+    )
 
     fun post(context: Context, otp: OtpArrival? = null, sms: SmsArrival? = otp?.sms,
-        transaction: TransactionPreview? = null, ticket: TicketPreview? = null) {
+        transaction: TransactionPreview? = null, ticket: TicketPreview? = null, delivery: DeliveryPreview? = otp?.delivery) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -56,7 +64,7 @@ internal object PrivateMessageNotifications {
             val id = if (visibleOtp == null) ID else OTP_ID
             val key = visibleSms?.notificationKey()?.toString()
             val summary = if (visibleSms != null && !hidePreview) {
-                ticket?.summary() ?: transaction?.let {
+                delivery?.summary(visibleSms.address, sender.takeIf { visibleOtp != null }) ?: ticket?.summary() ?: transaction?.let {
                     Summary(it.compactTitle(), it.compactDetails(businessSenderName(visibleSms.address) ?: sender))
                 }
             } else null
@@ -111,21 +119,46 @@ internal object PrivateMessageNotifications {
                 setOnClickPendingIntent(R.id.otp_notification_delete, delete)
             }
             val compact = RemoteViews(card).apply {
+                if (summary != null) setTextViewText(R.id.otp_notification_sender, summary.title)
                 setTextViewText(R.id.otp_notification_code, visibleOtp.code)
+                visibleOtp.delivery?.let { delivery ->
+                    (delivery.item ?: delivery.phone)?.let { detail ->
+                        setTextViewText(R.id.otp_notification_delivery_detail, detail)
+                        setViewVisibility(R.id.otp_notification_delivery_detail, View.VISIBLE)
+                    }
+                }
             }
             val expanded = RemoteViews(card).apply {
                 setViewVisibility(R.id.otp_notification_code, View.GONE)
                 setTextViewText(R.id.otp_notification_message, visibleOtp.sms.body)
                 setViewVisibility(R.id.otp_notification_message, View.VISIBLE)
             }
-            notice.setContentTitle(sender)
+            notice.setContentTitle(summary?.title ?: sender)
                 .setCustomContentView(compact)
                 .setCustomBigContentView(expanded)
                 .setCustomHeadsUpContentView(compact)
                 .setStyle(Notification.DecoratedCustomViewStyle())
                 .setTimeoutAfter(5 * 60_000L)
         }
+        summary?.courierPhone?.let { phone ->
+            val dial = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null))
+            val call = PendingIntent.getActivity(context, ID, dial, PendingIntent.FLAG_IMMUTABLE)
+            notice.addAction(action("Call courier", call))
+        }
         return notice.build()
+    }
+
+    private fun DeliveryPreview.summary(address: String, fallbackSender: String?): Summary {
+        val status = if (outForDelivery) "Out for delivery" else "Delivery code"
+        val provider = merchant ?: knownBusinessSenderName(address) ?: courier ?: fallbackSender
+        val title = listOfNotNull(status, provider).joinToString(" · ")
+        val details = listOfNotNull(
+            item ?: "Expected today".takeIf { outForDelivery },
+            courier?.takeUnless { it.equals(provider, ignoreCase = true) }?.let { "via $it" },
+            phone?.let { "Courier $it" },
+        ).joinToString(" · ")
+        val publicTitle = if (outForDelivery) status else "Delivery update"
+        return Summary(title, details, publicTitle, phone)
     }
 
     private fun TransactionPreview.compactTitle() = when (kind) {

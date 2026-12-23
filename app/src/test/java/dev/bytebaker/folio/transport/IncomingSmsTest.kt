@@ -306,6 +306,70 @@ class IncomingSmsTest {
         }
     }
 
+    @Test fun deliveryAlertsUseCompactDetailsAndKeepTheExpandedBody() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val flipkart = "Out for Delivery: Cotton bath mat with tracking ID FMPP1010203040 from flipkart.com, " +
+            "will be delivered today by an EKART Wish Master (call 07500001234, PIN 135)."
+        val delhivery = "Vitamin tablets from PharmEasy (AWB 9140000000001) is out for delivery by agent 07500001234. " +
+            "Share OTP 0417 for delivery - Delhivery"
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                fun receive(key: String, sender: String, body: String, id: Int = PrivateMessageNotifications.ID): Notification {
+                    journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
+                    journal.flushAndNotify(app)
+                    return requireNotNull(notices.getNotification(id))
+                }
+
+                val packageAlert = receive("courier-flipkart", "AX-FLPKRT-S", flipkart)
+                assertEquals("Out for delivery · Flipkart", packageAlert.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("Cotton bath mat · via Ekart · Courier 07500001234",
+                    packageAlert.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals("AX-FLPKRT-S", packageAlert.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
+                assertEquals(flipkart, packageAlert.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                val call = packageAlert.actions.last()
+                assertEquals("Call courier", call.title.toString())
+                assertTrue(call.isAuthenticationRequired && call.actionIntent.isImmutable)
+                val dial = shadowOf(call.actionIntent).savedIntent
+                assertEquals(Intent.ACTION_DIAL, dial.action)
+                assertEquals("tel:07500001234", dial.data.toString())
+
+                val codeAlert = receive("courier-code", "AX-DLHVRY-S", delhivery, PrivateMessageNotifications.OTP_ID)
+                val compact = codeAlert.contentView.apply(app, FrameLayout(app))
+                assertEquals("Out for delivery · PharmEasy",
+                    compact.findViewById<TextView>(R.id.otp_notification_sender).text.toString())
+                assertEquals("Vitamin tablets",
+                    compact.findViewById<TextView>(R.id.otp_notification_delivery_detail).text.toString())
+                assertEquals("0417", compact.findViewById<TextView>(R.id.otp_notification_code).text.toString())
+                assertTrue(compact.findViewById<Button>(R.id.otp_notification_copy).hasOnClickListeners())
+                assertTrue(compact.findViewById<Button>(R.id.otp_notification_delete).hasOnClickListeners())
+                assertEquals("Call courier", codeAlert.actions.single().title.toString())
+
+                val expanded = codeAlert.bigContentView.apply(app, FrameLayout(app))
+                assertEquals(View.GONE, expanded.findViewById<TextView>(R.id.otp_notification_code).visibility)
+                assertEquals(View.GONE, expanded.findViewById<TextView>(R.id.otp_notification_delivery_detail).visibility)
+                assertEquals(delhivery, expanded.findViewById<TextView>(R.id.otp_notification_message).text.toString())
+
+                for (alert in listOf(packageAlert, codeAlert)) {
+                    assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+                    assertEquals("Out for delivery", alert.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+                    assertNull(alert.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+                    assertNull(alert.publicVersion.contentView)
+                    assertTrue(alert.publicVersion.actions.isNullOrEmpty())
+                }
+
+                NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
+                val hidden = receive("courier-hidden", "AX-DLHVRY-S", delhivery)
+                assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                assertEquals(listOf("Mark as read", "Delete"), hidden.actions.map { it.title.toString() })
+                assertNull(notices.getNotification(PrivateMessageNotifications.OTP_ID))
+            }
+        }
+    }
+
     @Test
     @Config(sdk = [28, 34])
     fun newOtpChannelInheritsAQuietSharedSmsChannel() {

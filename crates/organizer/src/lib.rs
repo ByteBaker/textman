@@ -1,6 +1,7 @@
 mod backup;
 mod classification;
 mod cleanup;
+mod delivery;
 mod otp;
 mod rail;
 mod search;

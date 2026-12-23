@@ -43,6 +43,17 @@
                 android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
                 android:textSize="28sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/otp_notification_delivery_detail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textAppearance="@android:style/TextAppearance.Material.Notification"
+                android:textSize="11sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <Button

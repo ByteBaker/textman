@@ -153,7 +153,7 @@ internal fun IncomingSmsJournal.flushAndNotify(context: Context, keepRunning: ()
                 val notice = arrivalNotice(sms.address, sms.body)
                 if (notice.category != Category.PROMOTIONS) {
                     val code = notice.otp
-                    if (code == null) regular = sms to notice else otp = OtpArrival(sms, code)
+                    if (code == null) regular = sms to notice else otp = OtpArrival(sms, code, notice.delivery)
                 }
             }
         }
@@ -161,7 +161,8 @@ internal fun IncomingSmsJournal.flushAndNotify(context: Context, keepRunning: ()
     if (!keepRunning() || !context.holdsSmsRole()) return
     regular?.let { (sms, notice) ->
         runCatching {
-            PrivateMessageNotifications.post(context, sms = sms, transaction = notice.transaction, ticket = notice.ticket)
+            PrivateMessageNotifications.post(context, sms = sms, transaction = notice.transaction,
+                ticket = notice.ticket, delivery = notice.delivery)
         }
     }
     otp?.let { runCatching { PrivateMessageNotifications.post(context, it) } }

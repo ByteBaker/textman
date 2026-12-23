@@ -68,6 +68,11 @@ reduced bodies to template words. Common gaps included older transfer wording,
 rail and data-usage updates, ride and delivery codes, and offers without a
 discount amount. The checked-in fixtures use synthetic bodies and sender IDs.
 
+Delivery alert fixtures cover the India Post dispatch format, Flipkart and Ekart
+phone relays, Delhivery item and courier fields, and Amazon’s separate handover
+code. Compact alerts keep items and courier contacts when the text identifies
+them. Order and tracking references remain in the expanded SMS. [Flipkart relay example](https://xianghang.me/files/ccs2022_bulk_sms.pdf#page=12) · [Delhivery template guide](https://www.delhivery.com/blog/prevent-where-is-my-order-wismo) · [Amazon Shipping code flow](https://developer-docs.shipping.amazon.com/apis/changelog/announcement-secure-delivery-with-amazon-shipping)
+
 TextMan uses the category suffix first. Older six-digit promotional headers, delivery authentication codes and offer wording have local rules. Unclassified texts with registered headers go to Transactions. Promotions and OTPs stay separate from personal messages sent by the same phone number. [TRAI header format](https://www.trai.gov.in/sites/default/files/2025-02/Regulation_12022025.pdf#page=33) · [BSNL header examples](https://www.ucc-bsnl.co.in/faq/)
 
 Code extraction uses the sender or message wording to distinguish a Google code from

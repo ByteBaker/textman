@@ -1,3 +1,4 @@
+use crate::delivery::{DeliveryPreview, delivery_preview};
 use crate::rail::{TicketPreview, ticket_preview};
 use crate::transaction::{TransactionPreview, transaction_preview};
 use regex::{Regex, RegexSet, RegexSetBuilder};
@@ -36,11 +37,11 @@ static BANK_MOVEMENT: LazyLock<RegexSet> = LazyLock::new(|| {
     ])
 });
 
-const CODE_LABEL: &str = r"\b(?:otp|(?:verification|authentication|delivery(?:\s+authentication)?)\s+code|one[-\s]time\s+(?:password|code))\b";
+const CODE_LABEL: &str = r"\b(?:otp|(?:verification|authentication|delivery(?:\s+authentication)?)\s+code|delivery\s+(?:pin|passcode)|one[-\s]time\s+(?:password|passcode|code))\b";
 static CODE_AFTER_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"(?ix){CODE_LABEL}
-        (?:\b\s+for\s+[^.!?:\n]{{1,64}}?\s+is\b|\s+for\s+(?:login|sign[-\s]in|payment)|\s+to\s+(?:start|end)\s+your\s+ride)?
+        (?:\b\s+for\s+[^.!?:\n]{{1,64}}?\s+is\b|\s+for\s+(?:login|sign[-\s]in|payment)|\s+to\s+(?:start|end)\s+your\s+ride|\s+to\s+(?:receive|accept)\s+(?:(?:your|this|the)\s+)?(?:order|package|parcel|shipment|delivery))?
         (?:\s+is\b)?\s*[:=-]?\s*([0-9]{{4,8}})\b"
     )).unwrap()
 });
@@ -226,6 +227,7 @@ pub struct ArrivalNotice {
     pub otp: Option<String>,
     pub transaction: Option<TransactionPreview>,
     pub ticket: Option<TicketPreview>,
+    pub delivery: Option<DeliveryPreview>,
 }
 
 #[uniffi::export]
@@ -236,17 +238,26 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
     } else {
         verification_code(&address, &body).map(str::to_owned)
     };
-    let ticket = if category != Category::Promotions && otp.is_none() {
+    let delivery = if category != Category::Promotions {
+        delivery_preview(&address, &body, otp.is_some())
+    } else {
+        None
+    };
+    let ticket = if category != Category::Promotions && otp.is_none() && delivery.is_none() {
         ticket_preview(&address, &body)
     } else {
         None
     };
-    let category = if ticket.is_some() {
+    let category = if ticket.is_some() || delivery.is_some() {
         Category::Transactions
     } else {
         category
     };
-    let transaction = if category == Category::Transactions && otp.is_none() && ticket.is_none() {
+    let transaction = if category == Category::Transactions
+        && otp.is_none()
+        && ticket.is_none()
+        && delivery.is_none()
+    {
         transaction_preview(&body)
     } else {
         None
@@ -256,6 +267,7 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
         otp,
         transaction,
         ticket,
+        delivery,
     }
 }
 

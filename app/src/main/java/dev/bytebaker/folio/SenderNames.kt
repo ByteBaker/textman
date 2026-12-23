@@ -15,7 +15,7 @@ private val senderNames = buildMap {
     brand("AU Small Finance Bank", "AUBANK", "AUBMSG", "AUBSMS", "AUDOST", "AUITSM")
     brand("Axis Bank", "AXISB", "AXISBK", "AXISIN", "AXISMB", "AXISMR", "AXISPR", "AXISSR")
     brand("Bank of Baroda", "BOBSMS", "BOBTXN")
-    brand("Blue Dart", "BLUDRT")
+    brand("Blue Dart", "BLUDRT", "BLUEDART")
     brand("Canara Bank", "CANBNK")
     brand("Dish TV", "DISHTV")
     brand("EPFO", "EPFOHO")
@@ -95,10 +95,12 @@ private val senderNames = buildMap {
     brand("Cleartrip", "CLRTRP")
     brand("Clove Dental", "CLOVED")
     brand("Crownit", "CROWNT")
-    brand("Delhivery", "DLHVRY")
+    brand("Delhivery", "DLHVRY", "DELHIVERY")
+    brand("DTDC", "DTDC")
     brand("Domino’s", "DOMINO")
     brand("Ekart", "EKARTL")
     brand("Eureka Forbes", "EUREKA")
+    brand("FedEx", "FEDEX")
     brand("Government of Uttar Pradesh", "UPGOVT")
     brand("GyFTR", "GYFTRR")
     brand("Income Tax Department", "ITDCPC")
@@ -115,6 +117,7 @@ private val senderNames = buildMap {
     brand("PharmEasy", "PHEASY", "PHRMSY")
     brand("Rapido", "RAPIDO")
     brand("Shadowfax", "SFXDEL", "SFXEXP", "SFXREV")
+    brand("Shiprocket", "SHIPROCKET")
     brand("Tata 1mg", "IONEMG")
     brand("Tata CLiQ", "MYCLIQ")
     brand("TVS Motor", "TVSMOT", "TVSMTR")
@@ -125,3 +128,6 @@ private val senderNames = buildMap {
 
 internal fun businessSenderName(address: String): String? =
     businessSenderId(address)?.let { senderNames[it] ?: it }
+
+internal fun knownBusinessSenderName(address: String): String? =
+    businessSenderId(address)?.let(senderNames::get)
