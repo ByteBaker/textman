@@ -57,6 +57,8 @@ All tests should pass and lint should report zero errors. APKs appear under `app
 
 The UI suites save synthetic captures to `app/build/reports/folio-screens/`. The [README gallery](store/) combines Moto G45 captures, Android test screens and Android notification views rendered with fictional messages. Check for private overlays before publishing.
 
+For the 720 × 1600 Moto frame, capture the app at 360 × 720 dp at xhdpi. The system bars use the remaining 160 px. Scale captures by width and keep their aspect ratio so circles stay round.
+
 Verify the preview signature, native libraries and 16 KB alignment.
 
 ```sh
