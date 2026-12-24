@@ -1854,6 +1854,7 @@ class InboxTest {
         ui.onNodeWithText("Settings").performClick()
         ui.onNodeWithText("Blocklist").performClick()
         shown("Promotions only")
+        shown("HDFC Bank")
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Back").performClick()
 
@@ -1867,5 +1868,34 @@ class InboxTest {
         ui.onNodeWithText("Unblock").performClick()
         shown("No blocked senders")
         ui.waitUntil(5_000) { !app.isBlockedSender("AX-HDFCBK-P") && !app.isBlockedSender("VM-HDFCBK-S") }
+    }
+
+    @Test
+    fun anUnlistedBusinessOpensAsOneThreadAndOneBlockCoversEveryOperator() {
+        val app = ui.activity.application
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "AX-UNLIST-P", "Weekend sale", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(2, "VM-UNLIST-P", "Festive sale", 2, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(3, "JD-UNLIST-S", "Order shipped", 3, Sms.MESSAGE_TYPE_INBOX, 1)
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        ui.onNodeWithText("Promotions").performClick()
+        shown("Festive sale")
+        ui.onNodeWithText("Weekend sale").assertDoesNotExist()
+        ui.onNodeWithText("Festive sale").performClick()
+        shown("Weekend sale")
+        ui.onNodeWithText("Order shipped").assertDoesNotExist()
+        option("Block")
+        ui.onNodeWithText("Block promotions").performClick()
+        shown("No messages in Promotions")
+        ui.onNodeWithText("Transactions").performClick()
+        shown("Order shipped")
+        ui.waitUntil(5_000) { app.isBlockedSender("BZ-UNLIST-P") }
+        assertFalse(app.isBlockedSender("AX-UNLIST-S"))
+        ui.onNodeWithContentDescription("More options").performClick()
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("Blocklist").performClick()
+        shown("UNLIST")
     }
 }

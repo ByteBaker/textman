@@ -93,7 +93,8 @@ internal fun BlocklistScreen(model: InboxModel) {
                 verticalAlignment = Alignment.CenterVertically) {
                 SenderAvatar(address, contact = contact)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    ContactTitle(address, contact, fontSize = MaterialTheme.typography.bodyLarge.fontSize)
+                    ContactTitle(knownBusinessSenderName(address) ?: address.removePrefix(HEADER_KEY), contact,
+                        fontSize = MaterialTheme.typography.bodyLarge.fontSize)
                     if (promotionsOnly) Text("Promotions only", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
