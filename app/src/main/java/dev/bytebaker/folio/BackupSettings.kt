@@ -34,8 +34,10 @@ import kotlinx.coroutines.withContext
 
 private fun BackupInfo.messageCount(): String = "$count " + if (count == 1) "message" else "messages"
 
-private fun BackupInfo.timestamp(): String =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(created))
+private fun timestamp(time: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(time))
+
+private fun BackupInfo.timestamp(): String = timestamp(created)
 
 @Composable
 private fun BackupSummary(backup: BackupInfo?, phone: Boolean, ready: Boolean, busy: Boolean,
@@ -91,7 +93,7 @@ private fun BackupAction(label: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory: Boolean, enabled: Boolean) {
+private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory: Boolean, enabled: Boolean, failedAt: Long) {
     val scope = rememberCoroutineScope()
     var cadence by remember { mutableStateOf(schedule.cadence) }
     var latestOnly by remember { mutableStateOf(store.keepLatestOnly) }
@@ -133,6 +135,10 @@ private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory
                     }
                 }) { Text(choice.label, textAlign = TextAlign.Center) }
         }
+    }
+    if (cadence != BackupCadence.OFF && failedAt > 0L) {
+        Text("Automatic backup failed on ${timestamp(failedAt)}. Check for messages and free storage.",
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
     }
     SettingsToggle("Keep latest backup only", latestOnly, enabled = enabled, horizontalPadding = 0.dp) { keepLatest ->
         latestOnly = keepLatest
@@ -238,7 +244,8 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
         }
         if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium)
         key(optionsRevision) {
-            BackupOptions(store, schedule, catalog.older.isNotEmpty(), enabled = !busy)
+            BackupOptions(store, schedule, catalog.older.isNotEmpty(), enabled = !busy,
+                failedAt = remember(revision) { store.automaticFailure })
         }
         HorizontalDivider(Modifier.padding(top = 4.dp))
         BackupHeading("Restore messages")
