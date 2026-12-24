@@ -72,6 +72,7 @@ internal fun BlockBusinessDialog(onDismiss: () -> Unit, onBlock: (promotionsOnly
 @Composable
 internal fun BlocklistScreen(model: InboxModel) {
     var adding by rememberSaveable { mutableStateOf(false) }
+    var business by rememberSaveable { mutableStateOf<String?>(null) }
     if (model.source != InboxSource.PHONE) {
         Text("Allow SMS access", Modifier.padding(16.dp))
         return
@@ -89,11 +90,12 @@ internal fun BlocklistScreen(model: InboxModel) {
         if (rows.isEmpty()) item { Text("No blocked senders", Modifier.padding(16.dp)) }
         items(rows, key = { it.address }) { (address, promotionsOnly) ->
             val contact = rememberContact(address)
+            val name = address.removePrefix(HEADER_KEY)
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                SenderAvatar(address, contact = contact)
+                SenderAvatar(name, contact = contact)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    ContactTitle(knownBusinessSenderName(address) ?: address.removePrefix(HEADER_KEY), contact,
+                    ContactTitle(knownBusinessSenderName(address) ?: name, contact,
                         fontSize = MaterialTheme.typography.bodyLarge.fontSize)
                     if (promotionsOnly) Text("Promotions only", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -102,12 +104,21 @@ internal fun BlocklistScreen(model: InboxModel) {
             }
         }
     }
+    business?.let { sender ->
+        BlockBusinessDialog(onDismiss = { business = null }) { promotionsOnly ->
+            model.updateBlocklist(sender, true, promotionsOnly)
+            business = null
+        }
+    }
     if (adding) {
         var sender by rememberSaveable { mutableStateOf("") }
         AlertDialog(onDismissRequest = { adding = false }, title = { Text("Block sender") },
             text = { OutlinedTextField(sender, { sender = it }, label = { Text("Number or sender ID") }, singleLine = true) },
             confirmButton = { TextButton(enabled = sender.isNotBlank() && sender.length <= 64 && sender.none(Char::isISOControl),
-                onClick = { model.updateBlocklist(sender, true); adding = false }) { Text("Block") } },
+                onClick = {
+                    if (isBusinessSender(sender)) business = sender else model.updateBlocklist(sender, true)
+                    adding = false
+                }) { Text("Block") } },
             dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } })
     }
 }

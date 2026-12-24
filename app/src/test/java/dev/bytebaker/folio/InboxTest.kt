@@ -1898,4 +1898,19 @@ class InboxTest {
         ui.onNodeWithText("Blocklist").performClick()
         shown("UNLIST")
     }
+
+    @Test
+    fun aTypedBusinessIdCanBlockOnlyPromotions() {
+        val app = ui.activity.application
+        openFixture()
+        dismissContactSuggestion()
+        shown("Mira")
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[InboxModel::class.java] }
+        ui.runOnIdle { model.updateBlocklist("VM-HDFCBK-S", blocked = true, promotionsOnly = true) }
+        ui.waitUntil(5_000) { app.isBlockedSender("AX-HDFCBK-P") }
+        assertFalse(app.isBlockedSender("VM-HDFCBK-S"))
+        shown("Mira")
+        ui.runOnIdle { model.updateBlocklist("AX-UNLIST-P", blocked = true) }
+        ui.waitUntil(5_000) { app.isBlockedSender("VM-UNLIST-S") }
+    }
 }

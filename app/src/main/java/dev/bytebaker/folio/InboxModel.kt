@@ -146,7 +146,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
 
     internal suspend fun blockedSenders(): List<BlockedSender>? = fromCompleteInbox { data ->
         (data.blocklist().map { BlockedSender(it, false) } + data.promotionBlocklist().map { BlockedSender(it, true) })
-            .sortedBy { it.address }
+            .sortedBy { it.address.removePrefix(HEADER_KEY) }
     }
 
     internal suspend fun businessCleanupCandidates(): List<CleanupCandidate>? =
@@ -709,9 +709,12 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         if (isCurrentThread(thread, revision)) block(setOf(thread.address), promotionsOnly, revision)
     }
 
-    internal fun updateBlocklist(address: String, blocked: Boolean) {
+    internal fun updateBlocklist(address: String, blocked: Boolean, promotionsOnly: Boolean = false) {
         if (source != InboxSource.PHONE) return
-        editInbox { data -> data.setSenderBlocked(address.senderKey(app.dialCountry()), blocked) }
+        editInbox { data ->
+            val sender = address.senderKey(app.dialCountry())
+            if (promotionsOnly) data.blockPromotions(sender) else data.setSenderBlocked(sender, blocked)
+        }
     }
 
     fun markAllRead() {
