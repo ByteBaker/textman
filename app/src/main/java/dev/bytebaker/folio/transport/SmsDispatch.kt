@@ -2,6 +2,9 @@ package dev.bytebaker.folio.transport
 
 import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ContentUris
@@ -198,6 +201,13 @@ internal fun reconcileOutbound(context: Context) {
     }
 }
 
+internal fun notifyUnsent(context: Context, entry: ComposeEntry?) {
+    if (entry == null || entry.status !in setOf(SendStatus.FAILED, SendStatus.INCOMPLETE, SendStatus.SCHEDULE_BLOCKED)) return
+    notifyComposer(context, entry.id,
+        NotificationChannel("unsent_sms", "Unsent messages", NotificationManager.IMPORTANCE_DEFAULT),
+        entry.status.label, "Tap to review the message", Notification.VISIBILITY_PUBLIC)
+}
+
 class SmsStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val uri = intent.data ?: return
@@ -213,6 +223,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
             try {
                 SmsOutbox(context.applicationContext).use { store ->
                     if (uri.authority == SENT) store.recordSent(id, part, result) else store.recordDelivered(id, part)
+                    if (uri.authority == SENT) notifyUnsent(context, store.read(id))
                     mirrorResult(context, store, id)
                 }
             } catch (_: RuntimeException) {

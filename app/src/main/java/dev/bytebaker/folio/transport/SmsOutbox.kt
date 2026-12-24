@@ -84,9 +84,10 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
         put("scheduled_at", 0L); put("local_failure", if (blocked) 1 else 0)
     }, "id=? AND parts=0 AND scheduled_at=?", arrayOf(id, due.toString())) == 1
 
-    fun blockSchedulesBefore(earliest: Long) = writableDatabase.update("attempt", ContentValues().apply {
-        put("scheduled_at", 0L); put("local_failure", 1)
-    }, "parts=0 AND scheduled_at>0 AND scheduled_at<?", arrayOf(earliest.toString()))
+    fun blockSchedulesBefore(earliest: Long): List<String> {
+        val late = buildList { eachScheduleFrom(0L) { id, due -> if (due < earliest) add(id to due) } }
+        return late.filter { (id, due) -> unschedule(id, due, blocked = true) }.map { it.first }
+    }
 
     fun eachScheduleFrom(earliest: Long, visitor: (String, Long) -> Unit) {
         readableDatabase.rawQuery("SELECT id,scheduled_at FROM attempt WHERE parts=0 AND scheduled_at>0 AND scheduled_at>=?",

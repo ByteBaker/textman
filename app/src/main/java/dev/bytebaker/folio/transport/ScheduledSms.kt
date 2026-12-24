@@ -1,6 +1,7 @@
 package dev.bytebaker.folio.transport
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -25,8 +26,10 @@ private fun restoreStoredAlarms(app: Context) {
     if (!app.getDatabasePath(OUTBOX_DATABASE).isFile) return
     SmsOutbox(app).use { store ->
         val earliest = System.currentTimeMillis() - SCHEDULE_GRACE_MS
-        if (store.blockSchedulesBefore(earliest) > 0) statusRevision.update { it + 1 }
+        val late = store.blockSchedulesBefore(earliest)
+        if (late.isNotEmpty()) statusRevision.update { it + 1 }
         store.eachScheduleFrom(earliest) { id, due -> arm(app, id, due) }
+        late.forEach { notifyUnsent(app, store.read(it)) }
     }
 }
 
@@ -49,6 +52,7 @@ internal fun scheduleSms(context: Context, store: SmsOutbox, entry: ComposeEntry
 }
 
 internal fun cancelScheduledSms(context: Context, store: SmsOutbox, entry: ComposeEntry) {
+    context.getSystemService(NotificationManager::class.java).cancel(entry.id, COMPOSER_NOTICE)
     if (store.unschedule(entry.id, entry.due, blocked = false) && entry.due > 0)
         context.getSystemService(AlarmManager::class.java).cancel(scheduledAlarm(context, entry.id, entry.due))
 }
@@ -79,6 +83,7 @@ class ScheduledSmsReceiver : BroadcastReceiver() {
                     } else {
                         sendScheduled(store, DeviceRadio(app), id, due, now)
                         mirrorSubmission(app, store, id)
+                        store.batch(id).ifEmpty { listOf(store.read(id)) }.forEach { notifyUnsent(app, it) }
                     }
                 }
             } catch (_: RuntimeException) {

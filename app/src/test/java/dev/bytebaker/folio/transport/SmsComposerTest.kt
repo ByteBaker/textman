@@ -316,4 +316,24 @@ class SmsComposerTest {
         }
     }
 
+
+    @Test fun anUnsentAlertOpensTheFailedMessageForReview() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val failed = SmsOutbox(app).use { store ->
+            val draft = store.newDraft("5550101", "Running late", 7)
+            store.claimRecipients(draft, listOf(draft.recipient), 1, 0L)
+            store.recordSent(draft.id, 0, android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE)
+            checkNotNull(store.read(draft.id))
+        }
+        notifyUnsent(app, failed)
+        val notice = app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.single().notification
+        val open = shadowOf(notice.contentIntent).savedIntent
+        ActivityScenario.launch<SmsComposeActivity>(open).use {
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("New message").fetchSemanticsNodes().size == 2 }
+            ui.onNodeWithText(SendStatus.FAILED.label).assertIsDisplayed()
+            ui.onAllNodesWithText("New message")[1].performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("Running late").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("5550101").assertIsDisplayed()
+        }
+    }
 }

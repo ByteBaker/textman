@@ -4,8 +4,15 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
 import android.os.Looper
 import android.telephony.SmsManager
 import java.util.concurrent.TimeUnit
@@ -435,5 +442,72 @@ class SmsOutboxTest {
             assertEquals(SendStatus.FAILED, it.read(draft.id)?.status)
             assertTrue(radio.submissions.isEmpty())
         }
+    }
+
+    private fun unsentTitles(): List<String?> = transportIo.submit<List<String?>> {
+        app.getSystemService(NotificationManager::class.java).activeNotifications
+            .map { it.notification.extras.getString(Notification.EXTRA_TITLE) }
+    }.get(5, TimeUnit.SECONDS)
+
+    // Robolectric doesn't deliver explicit broadcasts to receivers declared in the manifest.
+    private fun deliver(receiver: BroadcastReceiver, uri: String, action: String? = null, result: Int = Activity.RESULT_OK) {
+        val data = Uri.parse(uri)
+        val filter = IntentFilter().apply { addDataScheme(data.scheme); action?.let(::addAction) }
+        app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        try {
+            PendingIntent.getBroadcast(app, 0, Intent(app, receiver.javaClass).setAction(action).setData(data),
+                PendingIntent.FLAG_IMMUTABLE).send(app, result, null)
+            shadowOf(Looper.getMainLooper()).idle()
+            transportIo.submit {}.get(5, TimeUnit.SECONDS)
+        } finally { app.unregisterReceiver(receiver) }
+    }
+
+    @Test fun aFailedSendAlertsOnceEveryPartHasReportedAndOpensThatAttempt() {
+        shadowOf(app as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val draft = SmsOutbox(app).use { store ->
+            store.newDraft("5550101", "Two parts", 7).also { sendOnce(store, FakeRadio(), it) }
+        }
+        fun report(part: Int, result: Int) = deliver(SmsStatusReceiver(),
+            "folio-sms://sent/${draft.id}/$part", result = result)
+        report(0, Activity.RESULT_OK)
+        assertTrue(unsentTitles().isEmpty())
+        report(1, SmsManager.RESULT_ERROR_NO_SERVICE)
+        assertEquals(listOf(SendStatus.INCOMPLETE.label), unsentTitles())
+        val notice = app.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
+        assertEquals(draft.id, shadowOf(notice.contentIntent).savedIntent.getStringExtra(EXTRA_DRAFT_ID))
+        assertFalse(notice.extras.toString().contains("5550101"))
+    }
+
+    @Test fun aSuccessfulSendDoesNotAlert() {
+        shadowOf(app as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val draft = SmsOutbox(app).use { store ->
+            store.newDraft("5550101", "Hi", 7).also { sendOnce(store, FakeRadio().apply { parts = listOf("Hi") }, it) }
+        }
+        deliver(SmsStatusReceiver(), "folio-sms://sent/${draft.id}/0")
+        assertTrue(unsentTitles().isEmpty())
+        SmsOutbox(app).use { assertEquals(SendStatus.SENT, it.read(draft.id)?.status) }
+    }
+
+    @Test fun missedAndBlockedSchedulesAlertAfterRestartOrAlarm() {
+        shadowOf(app as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val now = System.currentTimeMillis()
+        val (late, blocked, future) = SmsOutbox(app).use { store ->
+            listOf(now - 2 * SCHEDULE_GRACE_MS, now - 1000, now + 600_000).map { due ->
+                store.newDraft("5550101", "Later", 7).also { assertTrue(store.schedule(it, due)) } to due
+            }
+        }
+        restoreScheduledSms(app)
+        assertEquals(listOf(SendStatus.SCHEDULE_BLOCKED.label), unsentTitles())
+        // No SEND_SMS permission, so this alarm cannot use the radio.
+        deliver(ScheduledSmsReceiver(), "folio-schedule://sms/${blocked.first.id}/${blocked.second}",
+            "dev.bytebaker.folio.SCHEDULED_SMS")
+        assertEquals(2, unsentTitles().size)
+        SmsOutbox(app).use { store ->
+            for (item in listOf(late, blocked)) assertEquals(SendStatus.SCHEDULE_BLOCKED, store.read(item.first.id)?.status)
+            assertEquals(listOf(future.first.id to future.second), store.scheduled())
+            // Reviewing a held message inside the app also clears its alert.
+            cancelScheduledSms(app, store, checkNotNull(store.read(late.first.id)))
+        }
+        assertEquals(1, unsentTitles().size)
     }
 }
