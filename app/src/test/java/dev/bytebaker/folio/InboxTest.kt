@@ -1825,4 +1825,47 @@ class InboxTest {
         ui.onNodeWithContentDescription("Back").performClick()
         shown("Mira")
     }
+
+    @Test
+    fun blockingABusinessKeepsItsOtpsUnlessEverythingIsChosen() {
+        val app = ui.activity.application
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "AX-HDFCBK-P", "Loan offer", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(2, "VM-HDFCBK-S", "OTP: 004281", 2, Sms.MESSAGE_TYPE_INBOX, 1)
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        fun block(folder: String, body: String, choice: String) {
+            ui.onNodeWithText(folder).performClick()
+            shown(body)
+            ui.onNodeWithText(body).performTouchInput { longClick() }
+            option("Block")
+            ui.onNodeWithText("Block everything also hides OTPs", substring = true).assertIsDisplayed()
+            ui.onNodeWithText(choice).performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(body).fetchSemanticsNodes().isEmpty() }
+        }
+        block("Promotions", "Loan offer", "Block promotions")
+        ui.onNodeWithText("Transactions").performClick()
+        shown("OTP: 004281")
+        ui.waitUntil(5_000) { app.isBlockedSender("JD-HDFCBN-P") }
+        for (address in listOf("VM-HDFCBK-S", "JD-HDFCBN-T", "HDFCBK", "AX-HDFCBK")) assertFalse(address, app.isBlockedSender(address))
+
+        ui.onNodeWithContentDescription("More options").performClick()
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("Blocklist").performClick()
+        shown("Promotions only")
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
+
+        block("Transactions", "OTP: 004281", "Block everything")
+        ui.waitUntil(5_000) { app.isBlockedSender("VM-HDFCBK-S") }
+        ui.onNodeWithContentDescription("More options").performClick()
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("Blocklist").performClick()
+        shown("Unblock")
+        ui.onNodeWithText("Promotions only").assertDoesNotExist()
+        ui.onNodeWithText("Unblock").performClick()
+        shown("No blocked senders")
+        ui.waitUntil(5_000) { !app.isBlockedSender("AX-HDFCBK-P") && !app.isBlockedSender("VM-HDFCBK-S") }
+    }
 }

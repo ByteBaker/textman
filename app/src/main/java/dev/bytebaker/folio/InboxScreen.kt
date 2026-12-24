@@ -180,6 +180,7 @@ private fun InboxScreen(model: InboxModel,
     var selected by remember(model.source, model.filters, selectionRevision) { mutableStateOf(emptySet<Long>()) }
     var moving by remember(model.source, model.filters, selectionRevision) { mutableStateOf<Set<Long>?>(null) }
     var archiving by remember(model.source, model.filters, selectionRevision) { mutableStateOf(false) }
+    var blocking by remember(model.source, model.filters, selectionRevision) { mutableStateOf(false) }
     val filter = model.filters
     fun selectedAddresses() = model.rows.filter { it.matchId in selected }.map { it.address }.toSet()
     val setup = model.source == InboxSource.SETUP
@@ -310,8 +311,11 @@ private fun InboxScreen(model: InboxModel,
                             MenuDivider()
                             InboxOption("Block", ImageVector.vectorResource(R.drawable.block), completeRows, destructive = true) {
                                 menu = false
-                                model.setMailbox(selectedAddresses(), Mailbox.BLOCKED, selectionRevision)
-                                selected = emptySet()
+                                if (selectedAddresses().any(::isBusinessSender)) blocking = true
+                                else {
+                                    model.block(selectedAddresses(), false, selectionRevision)
+                                    selected = emptySet()
+                                }
                             }
                         }
                     } else {
@@ -412,6 +416,11 @@ private fun InboxScreen(model: InboxModel,
         MoveDialog(onDismiss = { moving = null }) { category ->
             model.moveRows(ids, category, selectionRevision); selected = emptySet(); moving = null
         }
+    }
+    if (blocking) BlockBusinessDialog(onDismiss = { blocking = false }) { promotionsOnly ->
+        model.block(selectedAddresses(), promotionsOnly, selectionRevision)
+        blocking = false
+        selected = emptySet()
     }
     if (archiving) {
         AlertDialog(onDismissRequest = { archiving = false }, title = { Text("Archive selected conversations?") },

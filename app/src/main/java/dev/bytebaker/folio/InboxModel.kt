@@ -144,7 +144,10 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         return result.takeIf { revision == inboxRevision && data === inbox && !loading && accessAvailable() }
     }
 
-    internal suspend fun blockedSenders(): List<String>? = fromCompleteInbox { it.blocklist() }
+    internal suspend fun blockedSenders(): List<BlockedSender>? = fromCompleteInbox { data ->
+        (data.blocklist().map { BlockedSender(it, false) } + data.promotionBlocklist().map { BlockedSender(it, true) })
+            .sortedBy { it.address }
+    }
 
     internal suspend fun businessCleanupCandidates(): List<CleanupCandidate>? =
         if (source == InboxSource.PHONE) fromCompleteInbox { it.businessCleanupCandidates() } else null
@@ -689,6 +692,21 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         editInbox(revision, archive = mailbox == Mailbox.ARCHIVE) { data ->
             selected.forEach { data.setMailbox(it, mailbox) }
         }
+    }
+
+    /** Phone numbers have no message type, so they are always blocked completely. */
+    internal fun block(addresses: Set<String>, promotionsOnly: Boolean, revision: Long) {
+        if (revision != inboxRevision) return
+        editInbox(revision) { data ->
+            for (address in addresses) {
+                if (promotionsOnly && isBusinessSender(address)) data.blockPromotions(address)
+                else data.setMailbox(address, Mailbox.BLOCKED)
+            }
+        }
+    }
+
+    internal fun blockThread(thread: Conversation, promotionsOnly: Boolean, revision: Long) {
+        if (isCurrentThread(thread, revision)) block(setOf(thread.address), promotionsOnly, revision)
     }
 
     internal fun updateBlocklist(address: String, blocked: Boolean) {

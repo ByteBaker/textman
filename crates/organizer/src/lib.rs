@@ -150,6 +150,8 @@ struct Changes {
     mailboxes: HashMap<String, Mailbox>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     blocked: HashSet<String>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    blocked_promotions: HashSet<String>,
     #[serde(default)]
     unread_messages: HashSet<i64>,
     #[serde(default)]
@@ -164,7 +166,13 @@ impl Changes {
     }
 
     fn mailbox_at(&self, address: &str, group: Option<&str>) -> Option<Mailbox> {
-        if self.blocked.contains(address) || group.is_some_and(|key| self.blocked.contains(key)) {
+        let listed = |senders: &HashSet<String>| {
+            senders.contains(address) || group.is_some_and(|key| senders.contains(key))
+        };
+        if listed(&self.blocked)
+            || (listed(&self.blocked_promotions)
+                && classification::header_category(address) == Some(Category::Promotions))
+        {
             Some(Mailbox::Blocked)
         } else {
             self.archive_at(address, group)
@@ -253,6 +261,15 @@ impl Changes {
             self.blocked.insert(address.clone());
             false
         });
+        // These entries matched one promotional address before business IDs were grouped.
+        let promotions = &mut self.blocked_promotions;
+        self.blocked.retain(|address| {
+            if classification::header_category(address) != Some(Category::Promotions) {
+                return true;
+            }
+            promotions.insert(address.clone());
+            false
+        });
     }
 
     fn group_mailboxes(&mut self, aliases: &HashMap<String, String>) {
@@ -261,10 +278,11 @@ impl Changes {
             .into_iter()
             .map(|(address, mailbox)| (key(address), mailbox))
             .collect();
-        self.blocked = std::mem::take(&mut self.blocked)
-            .into_iter()
-            .map(key)
-            .collect();
+        for senders in [&mut self.blocked, &mut self.blocked_promotions] {
+            *senders = std::mem::take(senders).into_iter().map(key).collect();
+        }
+        self.blocked_promotions
+            .retain(|sender| !self.blocked.contains(sender));
     }
 
     fn group_categories(&mut self, inbox: &Inbox) {
@@ -443,6 +461,14 @@ pub fn saved_blocked_senders(saved: String) -> Vec<String> {
 }
 
 #[uniffi::export]
+pub fn saved_blocked_promotions(saved: String) -> Vec<String> {
+    Changes::from_saved(&saved)
+        .blocked_promotions
+        .into_iter()
+        .collect()
+}
+
+#[uniffi::export]
 pub fn saved_archived_senders(saved: String) -> Vec<String> {
     Changes::from_saved(&saved)
         .mailboxes
@@ -457,6 +483,7 @@ pub fn saved_sender_rule_addresses(saved: String) -> Vec<String> {
     edits
         .blocked
         .into_iter()
+        .chain(edits.blocked_promotions)
         .chain(edits.mailboxes.into_keys())
         .chain(edits.categories.into_keys())
         .collect()
@@ -683,9 +710,29 @@ impl Inbox {
         blocked
     }
 
+    pub fn promotion_blocklist(&self) -> Vec<String> {
+        let changes = self.changes.lock().unwrap();
+        let mut blocked = changes
+            .blocked_promotions
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        blocked.sort_unstable();
+        blocked
+    }
+
+    /// Service, transactional and government texts from the same business stay visible.
+    pub fn block_promotions(&self, address: String) {
+        let key = self.aliases.get(&address).cloned().unwrap_or(address);
+        let mut changes = self.changes.lock().unwrap();
+        changes.blocked.remove(&key);
+        changes.blocked_promotions.insert(key);
+    }
+
     pub fn set_sender_blocked(&self, address: String, blocked: bool) {
         let key = self.aliases.get(&address).cloned().unwrap_or(address);
         let mut changes = self.changes.lock().unwrap();
+        changes.blocked_promotions.remove(&key);
         if blocked {
             changes.blocked.insert(key);
         } else {

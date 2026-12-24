@@ -344,7 +344,8 @@ fn blocklist_keeps_senders_with_no_history_and_adopts_older_blocks() {
         vec![],
         aliases,
     );
-    assert_eq!(refreshed.blocklist(), [number, "AD-TESTAB-P"]);
+    assert_eq!(refreshed.blocklist(), [number]);
+    assert_eq!(refreshed.promotion_blocklist(), ["AD-TESTAB-P"]);
     assert!(refreshed.rows(None, false, false, String::new()).is_empty());
     refreshed.set_sender_blocked(number.into(), false);
     assert_eq!(refreshed.rows(None, false, false, String::new()).len(), 1);
@@ -1114,4 +1115,100 @@ fn phone_index_matches_folder_rows_after_moves_reads_stars_and_filing() {
             state.values().filter(|s| s.1 == filed && s.2).count()
         );
     }
+}
+
+#[test]
+fn promotion_blocks_keep_other_texts_from_the_same_business() {
+    let aliases: HashMap<_, _> = ["AX-SHOPID-P", "VM-SHOPID-P", "VM-SHOPID-S", "JD-SHOPID"]
+        .map(|address| (address.to_owned(), "SHOPID".to_owned()))
+        .into();
+    let messages = || {
+        [
+            ("AX-SHOPID-P", "Sale"),
+            ("VM-SHOPID-P", "Sale again"),
+            ("VM-SHOPID-S", "OTP: 004281"),
+            ("JD-SHOPID", "Get 30% off today"),
+            ("AX-OTHERS-P", "Another sale"),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|((address, body), id)| PhoneSms {
+            id,
+            address: address.into(),
+            body: body.into(),
+            time: id,
+            outgoing: false,
+            unread: true,
+        })
+        .collect::<Vec<_>>()
+    };
+    let visible = |inbox: &Inbox| {
+        let mut ids: Vec<_> = inbox
+            .phone_index()
+            .into_iter()
+            .filter(|sms| sms.mailbox.is_none())
+            .map(|sms| sms.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let inbox = open_grouped_phone_inbox(messages(), String::new(), vec![], aliases.clone());
+    inbox.block_promotions("AX-SHOPID-P".into());
+    // A text without a type is never hidden because of its wording.
+    assert_eq!(visible(&inbox), [3, 4, 5]);
+    assert_eq!(inbox.promotion_blocklist(), ["SHOPID"]);
+    assert!(inbox.blocklist().is_empty());
+    let search = inbox.search_messages("sale".into(), false, 9, 9, vec![], true);
+    assert_eq!(search.messages.len(), 1);
+    let thread = inbox.open("VM-SHOPID-S".into()).unwrap();
+    assert_eq!(thread.messages.len(), 2);
+
+    let saved = inbox.phone_changes().unwrap();
+    assert_eq!(saved_blocked_promotions(saved.clone()), ["SHOPID"]);
+    let reopened = open_grouped_phone_inbox(messages(), saved, vec![], aliases);
+    assert_eq!(visible(&reopened), [3, 4, 5]);
+    reopened.set_mailbox("VM-SHOPID-S".into(), Some(Mailbox::Blocked));
+    assert_eq!(visible(&reopened), [5]);
+    assert!(reopened.promotion_blocklist().is_empty());
+    reopened.set_sender_blocked("SHOPID".into(), false);
+    assert_eq!(visible(&reopened), [1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn older_blocks_do_not_spread_to_service_texts_when_ids_are_grouped() {
+    let saved = r#"{"categories":{},"stars":[],"opened":[],
+        "blocked":["AX-SHOPID-P","AX-CLINIC-S","SHOPKEY"],"mailboxes":{"AX-OLDAPP-P":"Blocked"}}"#;
+    let sorted = |mut senders: Vec<String>| {
+        senders.sort_unstable();
+        senders
+    };
+    assert_eq!(
+        sorted(saved_blocked_promotions(saved.into())),
+        ["AX-OLDAPP-P", "AX-SHOPID-P"]
+    );
+    assert_eq!(
+        sorted(saved_blocked_senders(saved.into())),
+        ["AX-CLINIC-S", "SHOPKEY"]
+    );
+    let aliases = [("AX-SHOPID-P", "SHOPID"), ("VM-SHOPID-S", "SHOPID")]
+        .map(|(address, key)| (address.to_owned(), key.to_owned()))
+        .into();
+    let inbox = open_grouped_phone_inbox(vec![], saved.into(), vec![], aliases);
+    assert_eq!(inbox.mailbox_for_address("VM-SHOPID-S".into()), None);
+    assert_eq!(
+        inbox.mailbox_for_address("AX-SHOPID-P".into()),
+        Some(Mailbox::Blocked)
+    );
+}
+
+#[test]
+fn a_full_block_replaces_a_promotion_block_when_ids_are_grouped() {
+    let saved =
+        r#"{"categories":{},"stars":[],"opened":[],"blocked":["AX-SHOPID-P","AX-SHOPID-S"]}"#;
+    let aliases = [("AX-SHOPID-P", "SHOPID"), ("AX-SHOPID-S", "SHOPID")]
+        .map(|(address, key)| (address.to_owned(), key.to_owned()))
+        .into();
+    let inbox = open_grouped_phone_inbox(vec![], saved.into(), vec![], aliases);
+    assert_eq!(inbox.blocklist(), ["SHOPID"]);
+    assert!(inbox.promotion_blocklist().is_empty());
 }

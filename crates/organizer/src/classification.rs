@@ -195,6 +195,12 @@ pub(super) fn header_category(address: &str) -> Option<Category> {
     }
 }
 
+/// Uses only the sender ID, so a promotion block cannot hide an OTP by misreading its text.
+#[uniffi::export]
+pub fn promotional_header(address: String) -> bool {
+    header_category(&address) == Some(Category::Promotions)
+}
+
 /// A receipt can include an ad. Give the update priority and leave unknown messages in Personal.
 pub fn classify(body: &str) -> Category {
     classify_body("", body)
