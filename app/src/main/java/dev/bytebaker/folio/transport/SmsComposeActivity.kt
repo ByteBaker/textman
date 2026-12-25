@@ -221,6 +221,8 @@ private fun MessageBar(writer: SmsWriter, item: ComposeEntry, placeholder: Strin
     if (item.status != SendStatus.DRAFT) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             Text(item.status.label)
+            if (item.status !in setOf(SendStatus.SENT, SendStatus.DELIVERED) && item.body.isNotBlank())
+                Text(item.body, maxLines = 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (item.status == SendStatus.SCHEDULED || item.status == SendStatus.SCHEDULE_BLOCKED) {
                 if (item.due > 0) Text(DateFormat.getDateTimeInstance().format(Date(item.due)))
                 else Text("Review the time, SMS permission and selected SIM before scheduling again.")
@@ -230,7 +232,9 @@ private fun MessageBar(writer: SmsWriter, item: ComposeEntry, placeholder: Strin
             if (item.status in setOf(SendStatus.UNCONFIRMED, SendStatus.INCOMPLETE))
                 Text("The recipient may already have some or all of this text.", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { writer.newDraft(item.recipient,
-                if (item.status in setOf(SendStatus.SENT, SendStatus.DELIVERED)) "" else item.body, item.sim) }) { Text("New message") }
+                if (item.status in setOf(SendStatus.SENT, SendStatus.DELIVERED)) "" else item.body, item.sim) }) {
+                Text(if (item.status == SendStatus.FAILED) "Edit draft" else "New message")
+            }
         }
         return
     }

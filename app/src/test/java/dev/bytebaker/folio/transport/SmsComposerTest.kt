@@ -329,10 +329,11 @@ class SmsComposerTest {
         val notice = app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.single().notification
         val open = shadowOf(notice.contentIntent).savedIntent
         ActivityScenario.launch<SmsComposeActivity>(open).use {
-            ui.waitUntil(10_000) { ui.onAllNodesWithText("New message").fetchSemanticsNodes().size == 2 }
-            ui.onNodeWithText(SendStatus.FAILED.label).assertIsDisplayed()
-            ui.onAllNodesWithText("New message")[1].performClick()
-            ui.waitUntil(10_000) { ui.onAllNodesWithText("Running late").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(SendStatus.FAILED.label).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Running late").assertIsDisplayed()
+            ui.onNodeWithText("Edit draft").performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Send SMS").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Running late").assertIsDisplayed()
             ui.onNodeWithText("5550101").assertIsDisplayed()
         }
     }
