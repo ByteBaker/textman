@@ -11,6 +11,7 @@ import android.provider.Telephony.Sms
 import android.util.Base64
 import android.util.Xml
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import java.io.DataInputStream
 import java.io.File
 import java.io.InputStream
@@ -43,6 +44,17 @@ private val operations = Mutex()
 internal val backupRevision = MutableStateFlow(0L)
 private val historyName = Regex("""([0-9]+)-([0-9]+)-([A-Za-z0-9_-]{43}=)\.xml""")
 
+// XML 1.0 cannot hold these characters, even escaped. GSM texts can contain a form feed.
+private val notXml = Regex("""[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\x{10000}-\x{10FFFF}]""")
+
+/** Backup and restore must both compare the text that the file can hold. */
+private fun String.xmlText() = replace(notXml, "\uFFFD")
+
+// The last millisecond of the year 9999, which is also the limit when reading a backup.
+private fun Long.backupTime() = coerceIn(0L, 253_402_300_799_999L)
+
+private class NoMessages : IllegalArgumentException()
+
 private fun ByteArray.encoded() = Base64.encodeToString(this, Base64.NO_WRAP)
 
 private data class TextMessage(
@@ -71,7 +83,7 @@ private data class TextMessage(
 private fun DataInputStream.text(): String {
     val size = readInt()
     require(size in 0..MAX_FIELD)
-    return ByteArray(size).also { readFully(it) }.decodeToString(throwOnInvalidSequence = true)
+    return ByteArray(size).also { readFully(it) }.decodeToString(throwOnInvalidSequence = true).xmlText()
 }
 
 // SHA-256 covers the version, timestamp, every length-prefixed record, and the zero end marker.
@@ -159,7 +171,7 @@ private suspend fun writeSnapshot(file: File, created: Long = System.currentTime
                 .attribute(null, "locked", (sms.flags shr 1).toString())
                 .endTag(null, "sms").text("\n")
         }
-        require(count > 0)
+        if (count == 0) throw NoMessages()
         xml.flush()
         stream.write("</smses>".toByteArray())
         stream.channel.position(0)
@@ -179,6 +191,9 @@ internal class SmsBackup(context: Context) {
 
     val keepLatestOnly get() = prefs.getBoolean("latest_only", true)
 
+    /** When the last automatic backup failed, or 0 once a later run succeeds or has nothing to save. */
+    val automaticFailure get() = prefs.getLong("failed_at", 0L)
+
     private suspend fun <T> serialized(action: suspend () -> T) =
         withContext(Dispatchers.IO) { operations.withLock { action() } }
 
@@ -196,7 +211,7 @@ internal class SmsBackup(context: Context) {
                 val address = it.getString(2)
                 if (address.isNullOrBlank() || it.isNull(3)) continue
                 val flags = (if (it.getInt(4) == 0) 0 else 1) or (if (it.getInt(5) == 0) 0 else 2)
-                visit(TextMessage(it.getInt(0), it.getLong(1), it.getLong(6), address, it.getString(3), flags))
+                visit(TextMessage(it.getInt(0), it.getLong(1).backupTime(), it.getLong(6).backupTime(), address.xmlText(), it.getString(3).xmlText(), flags))
             }
         }
         check(canRead())
@@ -259,7 +274,21 @@ internal class SmsBackup(context: Context) {
         val schedule = BackupSchedule(app)
         val cadence = schedule.cadence
         if (cadence == BackupCadence.OFF || !canRead()) return@serialized null
-        save { schedule.cadence == cadence }
+        try {
+            save { schedule.cadence == cadence }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: NoMessages) {
+            prefs.edit { remove("failed_at") }
+            backupRevision.update { it + 1L }
+            null
+        } catch (failure: Exception) {
+            // Settings reports lost SMS access from the permission itself.
+            if (!canRead()) return@serialized null
+            prefs.edit { putLong("failed_at", System.currentTimeMillis()) }
+            backupRevision.update { it + 1L }
+            throw failure
+        }
     }
 
     private suspend fun readLocal(): BackupInfo? = try {
@@ -299,6 +328,7 @@ internal class SmsBackup(context: Context) {
             if (latestOnly) history.listFiles().orEmpty().forEach { file ->
                 if (historyName.matches(file.name)) file.delete()
             }
+            prefs.edit { remove("failed_at") }
             backupRevision.update { it + 1L }
             return info
         } finally {

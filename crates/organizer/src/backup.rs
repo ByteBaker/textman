@@ -9,6 +9,8 @@ use std::{
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_RECORDS: i64 = 250_000;
+// Other apps can store longer texts than SMS allows. One of them must not reject the whole backup.
+const MAX_TEXT: usize = 1024 * 1024;
 const INVALID: &str = "Invalid SMS backup";
 
 #[derive(uniffi::Record)]
@@ -85,6 +87,7 @@ impl<R: BufRead> SmsXml<R> {
     }
     fn batch(&mut self, limit: usize) -> Result<Vec<XmlSms>, &'static str> {
         let mut messages = Vec::new();
+        let mut size = 0;
         let mut buf = Vec::new();
         let reader = &mut self.reader;
         loop {
@@ -158,8 +161,10 @@ impl<R: BufRead> SmsXml<R> {
                         && let Some(row) = sms(self.ordinal, fields)?
                     {
                         self.any_sms = true;
+                        size += row.address.len() + row.body.len();
                         messages.push(row);
-                        if messages.len() == limit {
+                        // Long texts end a batch early to limit memory.
+                        if messages.len() == limit || size >= MAX_TEXT {
                             return Ok(messages);
                         }
                     }
@@ -213,7 +218,7 @@ fn sms(id: i64, mut fields: HashMap<&str, Cow<'_, str>>) -> Result<Option<XmlSms
         Some("1") => true,
         _ => return Err(INVALID),
     };
-    if address.trim().is_empty() || address.chars().count() > 256 || body.chars().count() > 16_384 {
+    if address.trim().is_empty() || address.len() > MAX_TEXT || body.len() > 4 * MAX_TEXT {
         return Err(INVALID);
     }
     Ok(Some(XmlSms {
@@ -366,7 +371,14 @@ mod tests {
         assert!(oversized.is_none());
         let records = format!("<smses>{SMS}<mms/></smses>");
         assert!(SmsXml::new(records.as_bytes(), 1).batch(2).is_err());
-        let long = SMS.replace("Tea", &"a".repeat(16_385));
+        let long = SMS.replace("Tea", &"a".repeat(MAX_TEXT));
+        let xml = format!("<smses>{long}{long}</smses>");
+        let mut input = SmsXml::new(xml.as_bytes(), MAX_RECORDS);
+        for _ in 0..2 {
+            assert_eq!(input.batch(128).unwrap().len(), 1);
+        }
+        assert!(input.batch(128).unwrap().is_empty());
+        let long = SMS.replace("Tea", &"a".repeat(4 * MAX_TEXT + 1));
         assert!(read_xml(format!("<smses>{long}</smses>").as_bytes()).is_err());
     }
 }

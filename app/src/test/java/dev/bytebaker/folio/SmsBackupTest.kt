@@ -14,6 +14,7 @@ import android.provider.Telephony.Sms
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import java.io.ByteArrayInputStream
 import java.io.DataOutputStream
@@ -226,7 +227,7 @@ class SmsBackupTest {
             out.writeUTF("Folio SMS 1")
             out.writeLong(500L)
             out.writeByte(1); out.writeLong(400L); out.writeLong(300L)
-            for (field in listOf("Shop", "<&> \"Tea\" 🫖\n\tDone")) {
+            for (field in listOf("Shop", "<&> \"Tea\" 🫖\n\tDone\u000c")) {
                 val bytes = field.toByteArray()
                 out.writeInt(bytes.size)
                 out.write(bytes)
@@ -243,6 +244,7 @@ class SmsBackupTest {
         assertEquals(500L, info.created)
         assertFalse(old.exists())
         assertTrue(File(app.noBackupFilesDir, "messages.xml").readText().contains("&lt;&amp;"))
+        assertTrue(File(app.noBackupFilesDir, "messages.xml").readText().contains("Done\ufffd"))
     }
 
     @Test fun restorePreservesRepeatedTextsAndExistingFlagsAcrossRetryAndRejectsDamagedFiles() {
@@ -396,6 +398,30 @@ class SmsBackupTest {
         }
     }
 
+    @Test fun controlCharactersNeitherStopABackupNorDuplicateTextsOnRestore() = runBlocking {
+        val app = ui.activity.application
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            val body = "Page one\u000cPage\u0000 two\uffff\n\r\tTea 🫖"
+            provider.add(1, "Shop\u0001", body, 100, Sms.MESSAGE_TYPE_INBOX, 1)
+            provider.add(2, "Home", "Plain", 200, Sms.MESSAGE_TYPE_INBOX, 1)
+            val store = SmsBackup(app)
+            assertEquals(2, store.create().count)
+            store.preview().use { preview ->
+                assertEquals(2, preview.existing)
+                assertEquals(RestoreResult(0, 2, 0), store.restore(preview))
+            }
+            assertEquals(body, PhoneSmsStore(app).read().single { it.id == 1L }.body)
+            provider.delete(Sms.CONTENT_URI, "_id = 1", null)
+            store.preview().use { assertEquals(RestoreResult(1, 1, 0), store.restore(it)) }
+            val restored = PhoneSmsStore(app).read().single { it.address != "Home" }
+            assertEquals("Page one\ufffdPage\ufffd two\ufffd\n\r\tTea 🫖", restored.body)
+            store.preview().use { assertEquals(RestoreResult(0, 2, 0), store.restore(it)) }
+        }
+    }
+
     @Test fun failedPreferenceWritesCannotTurnOnPruningOrChangeBackgroundJobs() = runBlocking {
         val app = ui.activity.application
         assertTrue(SmsBackup(app).setKeepLatestOnly(false))
@@ -438,7 +464,8 @@ class SmsBackupTest {
         shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
         fun backupJobs() = jobs.allPendingJobs.filter { it.service.className == SmsBackupJob::class.java.name }
 
-        SyntheticSmsProvider(writable = true).use { provider ->
+        var unreadable = false
+        SyntheticSmsProvider(writable = true, onRow = { check(!unreadable) }).use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             provider.add(1, "Home", "First", 100, Sms.MESSAGE_TYPE_INBOX, 1)
             assertTrue(store.keepLatestOnly)
@@ -473,13 +500,23 @@ class SmsBackupTest {
 
             assertTrue(store.setKeepLatestOnly(true))
             assertEquals(BackupCatalog(second, listOf(first)), store.catalog())
+            assertEquals(0L, store.automaticFailure)
+            unreadable = true
+            assertThrows(IllegalStateException::class.java) { runBlocking { store.createScheduled() } }
+            assertTrue(store.automaticFailure > 0L)
+            assertEquals(BackupCatalog(second, listOf(first)), store.catalog())
+            unreadable = false
+
+            // Nothing to back up is not a failure. It must not replace the last good copy either.
             provider.delete(Sms.CONTENT_URI, "_id > 0", null)
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.createScheduled() } }
+            assertNull(store.createScheduled())
+            assertEquals(0L, store.automaticFailure)
             assertEquals(BackupCatalog(second, listOf(first)), store.catalog())
             store.preview(older = first).use { preview -> assertEquals(first, preview.info) }
 
             provider.add(3, "Home", "Third", 300, Sms.MESSAGE_TYPE_SENT, 1)
             val third = requireNotNull(store.createScheduled())
+            assertEquals(0L, store.automaticFailure)
             assertEquals(BackupCatalog(third, emptyList()), store.catalog())
             assertTrue(File(app.noBackupFilesDir, "backup-history").listFiles().orEmpty().none { it.extension == "folio" })
 
@@ -490,13 +527,48 @@ class SmsBackupTest {
         }
     }
 
+    @Test fun oneUnusualTextCannotStopTheBackupOfAllOthers() = runBlocking {
+        val app = ui.activity.application
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        val long = "Long text ☕ ".repeat(20_000)
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Home", "Normal", 100, Sms.MESSAGE_TYPE_INBOX, 1)
+            provider.add(2, "Home", long, 200, Sms.MESSAGE_TYPE_INBOX, 1)
+            provider.add(3, "Home", "Before 1970", -5, Sms.MESSAGE_TYPE_INBOX, 1, sent = -7)
+            provider.add(4, "Home", "Far future", Long.MAX_VALUE, Sms.MESSAGE_TYPE_INBOX, 1)
+            provider.add(5, "N".repeat(300), "Long sender", 300, Sms.MESSAGE_TYPE_INBOX, 1)
+            val store = SmsBackup(app)
+            assertEquals(5, store.create().count)
+            store.preview().use { assertEquals("Restore must recognise all of them", 0, it.missing) }
+            provider.delete(Sms.CONTENT_URI, "_id = 2", null)
+            store.preview().use { assertEquals(RestoreResult(1, 4, 0), store.restore(it)) }
+            assertTrue(PhoneSmsStore(app).read().any { it.body == long })
+        }
+    }
+
+    @Test fun losingAccessDuringAnAutomaticBackupIsNotAStorageFailure() = runBlocking {
+        val app = ui.activity.application
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        SyntheticSmsProvider(onRow = { shadowOf(app).denyPermissions(Manifest.permission.READ_SMS) }).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Home", "First", 100, Sms.MESSAGE_TYPE_INBOX, 1)
+            assertTrue(BackupSchedule(app).setCadence(BackupCadence.DAILY))
+            assertNull(SmsBackup(app).createScheduled())
+            assertEquals(0L, SmsBackup(app).automaticFailure)
+            assertNull(SmsBackup(app).latest())
+        }
+    }
+
     @Test
     @Config(qualifiers = "w320dp-h720dp-night-xhdpi", fontScale = 1.5f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun settingsSavesAndRestoresAnOlderBackupWithAutomaticBackupEnabled() {
         val app = ui.activity.application
         val roles = shadowOf(app.getSystemService(RoleManager::class.java))
-        SyntheticSmsProvider(writable = true).use { provider ->
+        var unreadable = false
+        SyntheticSmsProvider(writable = true, onRow = { check(!unreadable) }).use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             provider.add(1, "Home", "Keep this message", 100, Sms.MESSAGE_TYPE_INBOX, 1)
             visible("Allow SMS access")
@@ -517,6 +589,36 @@ class SmsBackupTest {
             ui.onNodeWithText("Weekly").assertIsSelected()
             ui.onNode(isDialog()).assertDoesNotExist()
 
+            // An open settings screen reports a failed background run until a backup succeeds.
+            unreadable = true
+            assertThrows(IllegalStateException::class.java) { runBlocking { SmsBackup(app).createScheduled() } }
+            visible("Automatic backup failed on")
+
+            // Lost access has its own message, because free storage cannot fix it.
+            fun reopen() {
+                ui.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+                ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            }
+            shadowOf(app).denyPermissions(Manifest.permission.READ_SMS)
+            assertNull(runBlocking { SmsBackup(app).createScheduled() })
+            reopen()
+            visible("Automatic backup can’t run while SMS access is off")
+            ui.onNodeWithText("Automatic backup failed on", substring = true).assertDoesNotExist()
+            shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+            reopen()
+            visible("Automatic backup failed on")
+            ui.onNodeWithText("SMS access is off", substring = true).assertDoesNotExist()
+
+            // An error from before the user turned backup off must not return with a new schedule.
+            ui.onNodeWithText("Off").performScrollTo().performClick()
+            ui.onNodeWithText("Weekly").performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithText("Off").fetchSemanticsNodes(); BackupSchedule(app).cadence == BackupCadence.WEEKLY &&
+                SmsBackup(app).automaticFailure == 0L }
+            ui.onNodeWithText("Automatic backup failed on", substring = true).assertDoesNotExist()
+            assertThrows(IllegalStateException::class.java) { runBlocking { SmsBackup(app).createScheduled() } }
+            visible("Automatic backup failed on")
+            unreadable = false
+
             fun save() {
                 val button = hasText("Back up now") and isEnabled()
                 ui.waitUntil(5_000) { ui.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
@@ -525,6 +627,7 @@ class SmsBackupTest {
             }
             save()
             visible("1 message")
+            ui.onNodeWithText("Automatic backup failed on", substring = true).assertDoesNotExist()
             provider.add(2, "Home", "New message", 200, Sms.MESSAGE_TYPE_INBOX, 1)
             save()
             visible("2 messages")
