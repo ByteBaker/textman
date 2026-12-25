@@ -57,8 +57,11 @@ internal object PrivateMessageNotifications {
     private data class Slot(val tag: String?, val id: Int)
     private val recentPosts = LinkedHashMap<Slot, String?>()
 
-    internal fun senderTag(context: Context, address: String): String =
-        TAG_PREFIX + smsBodySha256(address.senderKey(context.dialCountry()))
+    // A forwarded ticket must not replace the railway's own alert for the same PNR.
+    internal fun senderTag(context: Context, address: String, pnr: String? = null): String {
+        val sender = address.senderKey(context.dialCountry())
+        return TAG_PREFIX + smsBodySha256(if (pnr == null) sender else "pnr:$pnr:$sender")
+    }
 
     private data class Summary(
         val title: String,
@@ -83,7 +86,7 @@ internal object PrivateMessageNotifications {
         }
         fun hideCaller(caller: String) = privacy.hidePreview(caller) || context.isBlockedSender(caller) ||
             context.isLockedArchiveSender(caller)
-        val callerName = call?.caller?.takeUnless(::hideCaller)?.let { caller ->
+        val callerName = call?.takeIf { it.direct }?.caller?.takeUnless(::hideCaller)?.let { caller ->
             if (caller == sms?.address) sender else context.smsSenderName(caller)
         }
         synchronized(this) {
@@ -92,7 +95,8 @@ internal object PrivateMessageNotifications {
             val hidePreview = visibleSms != null && (privacy.hidePreview(visibleSms.address) ||
                 call?.caller?.let(::hideCaller) == true)
             val visibleOtp = otp?.takeIf { visibleSms != null && !hidePreview }
-            val slot = Slot(sms?.let { senderTag(context, it.address) }, if (visibleOtp == null) ID else OTP_ID)
+            val pnr = ticket?.pnr?.takeIf { visibleSms != null && !hidePreview }
+            val slot = Slot(sms?.let { senderTag(context, it.address, pnr) }, if (visibleOtp == null) ID else OTP_ID)
             val key = visibleSms?.notificationKey()?.toString()
             val summary = if (visibleSms != null && !hidePreview) {
                 delivery?.summary(visibleSms.address, sender.takeIf { visibleOtp != null }) ?: ticket?.summary() ?: transaction?.let {
@@ -179,7 +183,7 @@ internal object PrivateMessageNotifications {
 
     private fun CallPreview.summary(context: Context, received: Long, name: String): Summary? =
         when (val status = event) {
-            CallEvent.Available -> Summary(name, "Available to take calls now", "Call alert", caller)
+            CallEvent.Available -> Summary(name, "Available to take calls now", "Call alert", caller.takeIf { direct })
             is CallEvent.Missed -> status.notificationTime(context, received)?.let { time ->
                 Summary("$name tried to call you", time, "Missed call")
             }
@@ -216,25 +220,31 @@ internal object PrivateMessageNotifications {
         val label = when (kind) {
             TicketKind.BOOKED -> "Ticket booked"
             TicketKind.WAITLISTED -> "Ticket waitlisted"
+            TicketKind.WAITLIST_REFUND -> "Ticket not confirmed"
             TicketKind.RAC -> "RAC ticket"
-            TicketKind.CHART_PREPARED -> "Train chart prepared"
+            TicketKind.CHART_PREPARED -> "Chart ready"
             TicketKind.STATUS_UPDATE -> "Ticket status update"
             TicketKind.CANCELLED -> "Ticket cancelled"
             TicketKind.PARTLY_CANCELLED -> "Ticket partly cancelled"
             TicketKind.TRAIN_CANCELLED -> "Train cancelled"
         }
+        val seats = passengers.takeIf { it.isNotEmpty() }?.let {
+            it.take(2).joinToString(", ") + if (it.size > 2) " +${it.size - 2}" else ""
+        }
         val refundLabel = if (noRefund) "No refund" else refund?.let { "Refund $it" }
-        val heading = listOfNotNull(label, refundLabel ?: route).joinToString(" · ")
         val trainLabel = train?.let { "Train $it" }
         val pnrLabel = "PNR $pnr"
-        val details = when (kind) {
+        val board = boarding?.let { "Board $it" }
+        val schedule = listOfNotNull(date, departure).takeIf { it.isNotEmpty() }
+        val (highlight, details) = when (kind) {
             TicketKind.CANCELLED, TicketKind.PARTLY_CANCELLED, TicketKind.TRAIN_CANCELLED ->
-                listOfNotNull(pnrLabel, trainLabel)
-            else -> {
-                val schedule = listOfNotNull(date, departure).joinToString(" ").takeIf(String::isNotEmpty)
-                listOfNotNull(schedule, boarding?.let { "Board $it" }, trainLabel, seat, pnrLabel)
-            }
+                (refundLabel ?: route) to listOfNotNull(pnrLabel, trainLabel)
+            TicketKind.BOOKED -> route to listOfNotNull(schedule?.joinToString(" "), board, trainLabel, seats, pnrLabel)
+            TicketKind.CHART_PREPARED -> route to listOfNotNull(schedule?.joinToString(", "), trainLabel)
+            TicketKind.WAITLIST_REFUND -> "Refund processed" to listOfNotNull(route, trainLabel, date, pnrLabel)
+            else -> (refundLabel ?: seats) to listOfNotNull(departure, board, route, trainLabel, date, pnrLabel)
         }
+        val heading = listOfNotNull(label, highlight).joinToString(" · ")
         return Summary(heading, details.joinToString(" · "), label)
     }
 

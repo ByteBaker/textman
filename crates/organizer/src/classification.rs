@@ -92,17 +92,20 @@ fn mentions_otp(body: &str) -> bool {
 }
 
 pub(crate) fn verification_code<'a>(address: &str, body: &'a str) -> Option<&'a str> {
+    let header = registered_header(address);
     let google_sender = address.trim().eq_ignore_ascii_case("GOOGLE")
-        || registered_header(address).is_some_and(|(id, _)| id.eq_ignore_ascii_case("GOOGLE"));
+        || header.is_some_and(|(id, _)| id.eq_ignore_ascii_case("GOOGLE"));
+    extract_code(body, google_sender, header.is_some())
+}
+
+fn extract_code(body: &str, google_token: bool, passcode: bool) -> Option<&str> {
     let patterns = [
         Some(&*CODE_AFTER_LABEL),
         Some(&*CODE_BEFORE_LABEL),
         Some(&*GOOGLE_CODE_FIRST),
         Some(&*GOOGLE_CODE_LAST),
-        google_sender.then(|| &*GOOGLE_TOKEN),
-        registered_header(address)
-            .is_some()
-            .then(|| &*BUSINESS_PASSCODE),
+        google_token.then(|| &*GOOGLE_TOKEN),
+        passcode.then(|| &*BUSINESS_PASSCODE),
         mentions_otp(body).then(|| &*ACCOUNT_PASSWORD),
     ];
     let mut found = None;
@@ -241,15 +244,16 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
     let otp = if category == Category::Promotions {
         None
     } else {
-        verification_code(&address, &body).map(str::to_owned)
+        // A forwarded code can be copied without making it eligible for cleanup.
+        extract_code(&body, true, true).map(str::to_owned)
     };
     let delivery = if category != Category::Promotions {
-        delivery_preview(&address, &body, otp.is_some())
+        delivery_preview(&body, otp.is_some())
     } else {
         None
     };
     let ticket = if category != Category::Promotions && otp.is_none() && delivery.is_none() {
-        ticket_preview(&address, &body)
+        ticket_preview(&body)
     } else {
         None
     };
@@ -258,7 +262,7 @@ pub fn arrival_notice(address: String, body: String) -> ArrivalNotice {
     } else {
         category
     };
-    let transaction = if category == Category::Transactions
+    let transaction = if category != Category::Promotions
         && otp.is_none()
         && ticket.is_none()
         && delivery.is_none()
@@ -423,9 +427,12 @@ mod tests {
             assert_eq!(result.category, Category::Transactions);
             assert_eq!(result.otp.as_deref(), Some("002517"), "{body}");
         }
-        let possible_chat = classify("+15550100222", "Your security code is 002517.");
-        assert_eq!(possible_chat.category, Category::Personal);
-        assert_eq!(possible_chat.otp, None);
+        for body in ["Your security code is 002517.", "G-002517"] {
+            let forwarded = classify("+15550100222", body);
+            assert_eq!(forwarded.category, Category::Personal);
+            assert_eq!(forwarded.otp.as_deref(), Some("002517"));
+            assert_eq!(verification_code("+15550100222", body), None);
+        }
         for (address, body) in [
             (
                 "AZ-STOREA",

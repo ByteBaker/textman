@@ -63,12 +63,14 @@ static ACCOUNT_ENDING: LazyLock<Regex> = LazyLock::new(|| {
 });
 static MOVEMENT: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
-        r"(?is)\b(?:debited|withdrawn|deducted|spent|(?:amt|amount)\s+sent)\b|\bused\s+(?:₹|rs\.?|inr)\s*[0-9][0-9,.]*\s+on\b.{0,40}\bcard\b",
+        r"(?is)\b(?:debited|withdrawn|deducted|(?:amt|amount)\s+sent)\b|\bused\s+(?:₹|rs\.?|inr)\s*[0-9][0-9,.]*\s+on\b.{0,40}\bcard\b",
         r"(?i)\b(?:credited|deposited)\b",
         r"(?i)\b(?:refunded|reversed)\b",
         r"(?i)\b(?:payment|txn|transaction)\b.{0,48}\b(?:failed|declined|unsuccessful)\b",
         r"(?i)\bpayment\b.{0,48}\b(?:successful|received|confirmed|completed)\b",
         r"(?ix)\b(?:(?:will|would|may|shall|should|could|can|cannot|to)\s+(?:not\s+)?be|not(?:\s+yet)?(?:\s+been)?|never)\s+(?:debited|credited|withdrawn|deducted|deposited|refunded|reversed)\b",
+        r"(?i)\bspent\b",
+        r"(?i)\b(?:card|account|a/c|wallet|upi|txn|bal|balance)\b",
     ])
     .unwrap()
 });
@@ -97,7 +99,8 @@ static UNCERTAIN_TRANSFER: LazyLock<Regex> = LazyLock::new(|| {
 
 fn transaction_kind(body: &str) -> Option<TransactionKind> {
     let events = MOVEMENT.matches(body);
-    let debit = events.matched(0);
+    // "Spent" by itself is also common in conversation.
+    let debit = events.matched(0) || events.matched(6) && events.matched(7);
     let credit = events.matched(1);
     let refund = events.matched(2);
     let failed = events.matched(3);
@@ -234,6 +237,11 @@ mod tests {
         assert_eq!(card.amount, "₹1,250.00");
         assert_eq!(card.balance, None);
         assert_eq!(card.account_ending.as_deref(), Some("4218"));
+        let forwarded = arrival_notice(
+            "+15550101011".into(),
+            "Rs. 1,250.00 spent on card XX4218 at Example.".into(),
+        );
+        assert_eq!(forwarded.transaction, Some(card));
 
         let bare =
             transaction_preview("A/C X4218 debited by 450.0 via UPI. Avl Bal 1422.21.").unwrap();

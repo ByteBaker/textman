@@ -66,11 +66,11 @@ class IncomingSmsTest {
         getNotification(PrivateMessageNotifications.senderTag(app, sender), id)
 
     private fun IncomingSmsJournal.receive(key: String, sender: String, body: String,
-        id: Int = PrivateMessageNotifications.ID): Notification {
+        id: Int = PrivateMessageNotifications.ID, pnr: String? = null): Notification {
         enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
         flushAndNotify(app)
         val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
-        return requireNotNull(notices.message(id, sender))
+        return requireNotNull(notices.getNotification(PrivateMessageNotifications.senderTag(app, sender, pnr), id))
     }
 
     // 3GPP SMS-DELIVER, international sender +1234, UCS-2, concatenation reference 0x32.
@@ -268,6 +268,11 @@ class IncomingSmsTest {
                 assertEquals(Intent.ACTION_DIAL, dial.action)
                 assertEquals(caller, dial.data?.schemeSpecificPart)
 
+                val forwarded = journal.receive("forwarded", "+919000000456", body)
+                assertEquals(caller, forwarded.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("Available to take calls now", forwarded.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertTrue(forwarded.actions.none { it.title == "Call" })
+
                 shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
                 assertEquals(caller, journal.receive("unknown", "JD-JIOINF-S", body).extras.getCharSequence(Notification.EXTRA_TITLE))
                 val privacy = NotificationPrivacy(app)
@@ -402,14 +407,15 @@ class IncomingSmsTest {
         ReceivingProvider().use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             IncomingSmsJournal(app).use { journal ->
-                val booked = journal.receive("rail-booked", "AX-IRSMSA-S", booking)
+                val booked = journal.receive("rail-booked", "AX-IRSMSA-S", booking, pnr = "0123456789")
                 assertEquals("Ticket booked · ABC → XYZ", booked.extras.getCharSequence(Notification.EXTRA_TITLE))
                 assertEquals("28-12-26 07:05 · Train 12345 · B2/21 · PNR 0123456789",
                     booked.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals("AX-IRSMSA-S", booked.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
                 assertEquals(booking, booked.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
 
-                val cancelled = journal.receive("rail-cancelled", "AX-IRCTCI-S", cancellation)
+                val cancelled = journal.receive("rail-cancelled", "AX-IRCTCI-S", cancellation, pnr = "0123456789")
+                assertEquals(1, app.getSystemService(NotificationManager::class.java).activeNotifications.size)
                 assertEquals("Ticket cancelled · Refund 1,250.50", cancelled.extras.getCharSequence(Notification.EXTRA_TITLE))
                 assertEquals("PNR 0123456789", cancelled.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals(cancellation, cancelled.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
@@ -427,6 +433,54 @@ class IncomingSmsTest {
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
                 assertEquals("New message", hidden.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+            }
+        }
+    }
+
+    @Test fun chartSurvivesTheNextRailwaySmsAndUpdatesOnlyItsOwnBooking() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val sender = "JD-IRSMSA-S"
+        val header = "PNR-0123456789\nTrn:12345\nDt:28-12-26 Dep.Time-07:05 Hrs.\nFrm ABC to XYZ\nCls:3A\n"
+        val chart = header + "P1-B2,21\nBoarding allowed from ABC only\nChart Prepared\n" +
+            "Url for coach position: https://example.org/coach\nFor Enquiry, please dial 139 IR-CRIS"
+        val menu = "Dear Passenger, You can check on-board food menu options at: https://example.org/menu IR-CRIS"
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                journal.enqueue(ReceivedSms("chart", sender, chart, 1, 9, 0, null), 2)
+                journal.enqueue(ReceivedSms("menu", "JK-IRSMSA-S", menu, 2, 9, 0, null), 3)
+                journal.flushAndNotify(app)
+                val alerts = manager.activeNotifications.map { it.notification }
+                assertEquals(setOf(chart, menu), alerts.map { it.extras.getString(Notification.EXTRA_BIG_TEXT) }.toSet())
+                val ready = alerts.single { it.extras.getString(Notification.EXTRA_BIG_TEXT) == chart }
+                assertEquals("Chart ready · ABC → XYZ", ready.extras.getString(Notification.EXTRA_TITLE))
+                assertEquals("28-12-26, 07:05 · Train 12345", ready.extras.getString(Notification.EXTRA_TEXT))
+                assertEquals(sender, ready.extras.getString(Notification.EXTRA_TITLE_BIG))
+                assertEquals("Chart ready", ready.publicVersion.extras.getString(Notification.EXTRA_TITLE))
+                assertNull(ready.publicVersion.extras.getString(Notification.EXTRA_TEXT))
+                assertEquals(listOf("Mark as read", "Delete"), ready.actions.map { it.title.toString() })
+
+                val forwarded = journal.receive("forward", "+15550101011", chart, pnr = "0123456789")
+                assertEquals("Chart ready · ABC → XYZ", forwarded.extras.getString(Notification.EXTRA_TITLE))
+                assertEquals("28-12-26, 07:05 · Train 12345", forwarded.extras.getString(Notification.EXTRA_TEXT))
+                assertEquals("+15550101011", forwarded.extras.getString(Notification.EXTRA_TITLE_BIG))
+                assertEquals(chart, forwarded.extras.getString(Notification.EXTRA_BIG_TEXT))
+
+                val second = header.replace("0123456789", "9876543210").replace(" Dep.Time-07:05 Hrs.", "") +
+                    "P1-B1,5 P2-B1,6 P3-B1,7 Chart Prepared"
+                val group = journal.receive("group", sender, second, pnr = "9876543210")
+                assertEquals("Chart ready · ABC → XYZ", group.extras.getString(Notification.EXTRA_TITLE))
+                assertEquals("28-12-26 · Train 12345", group.extras.getString(Notification.EXTRA_TEXT))
+                val failed = header + "P1-WL,2 Chart Prepared. Your tickets are not confirmed, automatic refund processed."
+                val refund = journal.receive("refund", sender, failed, pnr = "0123456789")
+                assertEquals("Ticket not confirmed · Refund processed", refund.extras.getString(Notification.EXTRA_TITLE))
+                assertEquals(setOf(failed, second, menu, chart), manager.activeNotifications.map {
+                    it.notification.extras.getString(Notification.EXTRA_BIG_TEXT)
+                }.toSet())
+                NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
+                assertTrue(manager.activeNotifications.isEmpty())
             }
         }
     }

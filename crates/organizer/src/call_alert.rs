@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 pub struct CallPreview {
     pub caller: String,
     pub event: CallEvent,
+    pub direct: bool,
 }
 
 #[derive(uniffi::Enum, Debug, PartialEq, Eq)]
@@ -64,15 +65,6 @@ pub(super) fn call_preview(address: &str, body: &str) -> Option<CallPreview> {
         let alert = MISSED.captures(body)?;
         (alert.name("caller")?.as_str(), missed_at(&alert["when"])?)
     };
-    let caller = if raw.eq_ignore_ascii_case("me") {
-        phone_number(sender)?
-    } else {
-        verified_caller(sender, raw)?
-    };
-    Some(CallPreview { caller, event })
-}
-
-fn verified_caller(sender: &str, raw: &str) -> Option<String> {
     let local_format = ["MissedCall", "Missed Call", "MCA"]
         .iter()
         .any(|id| sender.eq_ignore_ascii_case(id));
@@ -83,7 +75,9 @@ fn verified_caller(sender: &str, raw: &str) -> Option<String> {
     .iter()
     .any(|id| sender.eq_ignore_ascii_case(id));
     // International MCA services can send a national number without a country code.
-    let caller = if local_format
+    let caller = if raw.eq_ignore_ascii_case("me") {
+        phone_number(sender)?
+    } else if local_format
         && (8..=11).contains(&raw.len())
         && raw.bytes().all(|digit| digit.is_ascii_digit())
         && !raw.starts_with("00")
@@ -92,10 +86,13 @@ fn verified_caller(sender: &str, raw: &str) -> Option<String> {
     } else {
         phone_number(raw)?
     };
-    if !carrier && !local_format && phone_number(sender).as_deref() != Some(&caller) {
-        return None;
-    }
-    Some(caller)
+    // A forwarded alert can describe a call without authorizing a callback.
+    let direct = carrier || local_format || phone_number(sender).as_deref() == Some(&caller);
+    Some(CallPreview {
+        caller,
+        event,
+        direct,
+    })
 }
 
 fn missed_at(when: &str) -> Option<CallEvent> {
@@ -194,16 +191,24 @@ mod tests {
     use crate::classification::{Category, arrival_notice};
 
     #[test]
-    fn availability_requires_a_matching_number_or_carrier_and_no_extra_instructions() {
+    fn only_direct_availability_alerts_allow_callbacks() {
         let body = "Dear Customer, +919000000123 is now available to take calls.";
         for sender in ["919000000123", "JD-JIOINF-S"] {
             let call = arrival_notice(sender.into(), body.into()).call.unwrap();
             assert_eq!(call.caller, "+919000000123");
             assert_eq!(call.event, CallEvent::Available);
+            assert!(call.direct);
         }
-        for sender in ["+919000000456", "AB-FKSHOP-S", "JD-JIOINF-P"] {
-            assert!(arrival_notice(sender.into(), body.into()).call.is_none());
+        for sender in ["+919000000456", "AB-FKSHOP-S"] {
+            let call = arrival_notice(sender.into(), body.into()).call.unwrap();
+            assert_eq!(call.caller, "+919000000123");
+            assert!(!call.direct);
         }
+        assert!(
+            arrival_notice("JD-JIOINF-P".into(), body.into())
+                .call
+                .is_none()
+        );
         assert!(call_preview("JD-JIOINF-S", &format!("{body} Call 9000000456.")).is_none());
     }
 
@@ -252,6 +257,7 @@ mod tests {
             notice.call,
             Some(CallPreview {
                 caller: "+919000000123".into(),
+                direct: true,
                 event: CallEvent::Missed {
                     year: None,
                     month: 3,
@@ -304,6 +310,7 @@ mod tests {
                 notice.call,
                 Some(CallPreview {
                     caller: caller.into(),
+                    direct: true,
                     event: CallEvent::Missed {
                         year: Some(2022),
                         month: 2,
@@ -318,10 +325,10 @@ mod tests {
     }
 
     #[test]
-    fn skips_unverified_senders_incomplete_notices_and_ambiguous_callers() {
+    fn forwarded_calls_still_require_a_complete_notice_and_one_caller() {
         let jio = "Dear Customer, You have a missed call from +919000000123 at 01:00 pm on 20-April-2021. Thank you, Team Jio";
-        assert!(call_preview("+919000000456", jio).is_none());
-        assert!(call_preview("AB-FKSHOP-S", jio).is_none());
+        assert!(!call_preview("+919000000456", jio).unwrap().direct);
+        assert!(!call_preview("AB-FKSHOP-S", jio).unwrap().direct);
         for body in [
             "You have missed calls. Check the Airtel app to see who called you.",
             "You missed a call from 9000000123 on 19/02/2022 at 10:52AM. Pay to call back.",

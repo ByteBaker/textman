@@ -151,7 +151,7 @@ internal fun IncomingSmsJournal.flushAndNotify(context: Context, keepRunning: ()
             if (!context.isBlockedSender(sms.address)) {
                 val notice = arrivalNotice(sms.address, sms.body)
                 if (notice.category != Category.PROMOTIONS) {
-                    val sender = PrivateMessageNotifications.senderTag(context, sms.address)
+                    val sender = PrivateMessageNotifications.senderTag(context, sms.address, notice.ticket?.pnr)
                     // Private previews share one slot, so publish the newest arrival last.
                     val slot = sender to (notice.otp != null)
                     arrivals.remove(slot)

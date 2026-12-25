@@ -1,4 +1,3 @@
-use crate::classification::registered_header;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -81,13 +80,10 @@ static COURIER_PHONE: LazyLock<Regex> = LazyLock::new(|| {
         (\+[1-9](?:[\x20\t-]?[0-9]){7,14}|(?:0\s*)?[6-9](?:[\x20\t-]?[0-9]){9})\b").unwrap()
 });
 
-pub(super) fn delivery_preview(
-    address: &str,
-    body: &str,
-    has_otp: bool,
-) -> Option<DeliveryPreview> {
+pub(super) fn delivery_preview(body: &str, has_otp: bool) -> Option<DeliveryPreview> {
     let out_for_delivery = OUT_FOR_DELIVERY.is_match(body);
-    if !(out_for_delivery || has_otp && DELIVERY_AUTH.is_match(body))
+    let delivery_code = has_otp && DELIVERY_AUTH.is_match(body);
+    if !(out_for_delivery || delivery_code)
         || INACTIVE.is_match(body)
         || has_otp && OTHER_AUTH.is_match(body)
     {
@@ -100,13 +96,6 @@ pub(super) fn delivery_preview(
         .or_else(|| SELLER.captures(body).and_then(|m| description(&m[1])))
         .or_else(|| known_brand(&MERCHANT, body));
     let courier = known_brand(&COURIER, body);
-    if !ADDRESSED_SHIPMENT.is_match(body)
-        && registered_header(address).is_none()
-        && merchant.is_none()
-        && courier.is_none()
-    {
-        return None;
-    }
     let item = shipping_label
         .and_then(|m| description(&m[1]))
         .or_else(|| DASH_ITEM.captures(body).and_then(|m| description(&m[1])))
@@ -116,12 +105,22 @@ pub(super) fn delivery_preview(
                 description(candidate)
             })
         });
+    let phone = courier_phone(body);
+    if merchant.is_none()
+        && courier.is_none()
+        && item.is_none()
+        && phone.is_none()
+        && !ADDRESSED_SHIPMENT.is_match(body)
+        && !delivery_code
+    {
+        return None;
+    }
     Some(DeliveryPreview {
         out_for_delivery,
         merchant,
         courier,
         item,
-        phone: courier_phone(body),
+        phone,
     })
 }
 
@@ -254,6 +253,9 @@ mod tests {
 
     #[test]
     fn delivery_otp_uses_handover_context_and_preserves_leading_zeroes() {
+        let forwarded = arrival_notice("+15550100222".into(), "Delivery OTP: 004281.".into());
+        assert_eq!(forwarded.otp.as_deref(), Some("004281"));
+        assert!(!forwarded.delivery.unwrap().out_for_delivery);
         for (body, out_for_delivery, phone) in [
             (
                 "Arriving Today: Your package from Cedar Shop is out for delivery by an Amazon agent (+918000000123 PIN: 135). Provide OTP 004281 at handover to receive your package.",
