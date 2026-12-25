@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -257,5 +258,24 @@ class PhoneSmsStoreTest {
         assertEquals(null, SentSmsTarget(number, 1000, 2000, digest, null).find(rows))
         assertEquals(second, SentSmsTarget(number, 1000, 2000, digest, 43).find(rows))
         assertEquals(null, SentSmsTarget(number, 1000, 2000, smsBodySha256("Other"), 43).find(rows))
+    }
+
+    @Test fun failedTextsAreListedTrackedAndDeletable() {
+        val app = RuntimeEnvironment.getApplication()
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "+919000000001", "Late", 1, Sms.MESSAGE_TYPE_FAILED, 1)
+            provider.add(2, "+919000000001", "Waiting", 2, Sms.MESSAGE_TYPE_OUTBOX, 1)
+            val store = PhoneSmsStore(app)
+            val failed = store.snapshot(null, true, CancellationSignal())
+            assertEquals(listOf("Late" to true), failed.messages?.map { it.body to it.outgoing })
+            assertEquals("Send failed", failed.unsent[1]?.label)
+            provider.add(1, "+919000000001", "Late", 1, Sms.MESSAGE_TYPE_SENT, 1)
+            val sent = store.snapshot(failed.signature, false, CancellationSignal())
+            assertNotNull("A late success has to refresh the inbox", sent.messages)
+            assertTrue(sent.unsent.isEmpty())
+            provider.add(1, "+919000000001", "Late", 1, Sms.MESSAGE_TYPE_FAILED, 1)
+            assertEquals(1, app.contentResolver.deleteUnlockedSms(1, "+919000000001", "Late", 1, outgoing = true))
+        }
     }
 }

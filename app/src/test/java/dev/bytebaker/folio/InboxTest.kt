@@ -36,6 +36,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
+import dev.bytebaker.folio.transport.statusRevision
+import dev.bytebaker.folio.transport.cancelScheduledSms
+import dev.bytebaker.folio.transport.EXTRA_DRAFT_ID
+import dev.bytebaker.folio.transport.SmsOutbox
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -654,6 +658,50 @@ class InboxTest {
         ui.onNodeWithContentDescription("Back to inbox").performClick()
         val tab = ui.onNodeWithText("Promotions").assertIsSelected().assertIsDisplayed().fetchSemanticsNode()
         assertEquals(tab.size.width.toFloat(), tab.boundsInRoot.width, 1f)
+    }
+
+    @Test
+    fun aFailedTextStaysInTheConversationAndNeverLooksSent() {
+        val app = ui.activity.application
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "+919000000001", "Where are you?", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(2, "+919000000001", "Running late", 2, Sms.MESSAGE_TYPE_FAILED, 1)
+        store.add(3, "+919000000002", "On my way", 3, Sms.MESSAGE_TYPE_SENT, 1)
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        shown("Send failed · Running late")
+        shown("On my way")
+        ui.onNodeWithText("Send failed · Running late").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Where are you?", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasText("Running late", substring = true) and hasText("Send failed", substring = true)).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithContentDescription("Edit and send again").performClick()
+        val open = shadowOf(ui.activity).nextStartedActivityForResult.intent
+        assertEquals("smsto:+919000000001", Uri.decode(open.dataString))
+        assertEquals("Running late", open.getStringExtra("sms_body"))
+    }
+
+    @Test
+    fun aHeldScheduledTextIsVisibleInTheInboxWithNotificationsOff() {
+        val app = ui.activity.application
+        NotificationPrivacy(app).setSilent(true)
+        val held = SmsOutbox(app).use { store ->
+            store.newDraft("+919000000001", "Happy birthday", 1).also {
+                assertTrue(store.schedule(it, 500L)); assertTrue(store.unschedule(it.id, 500L, blocked = true))
+            }
+        }
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "+919000000001", "Hello", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        shown("A scheduled text was not sent")
+        ui.onNodeWithText("Review").performClick()
+        assertEquals(held.id, shadowOf(ui.activity).nextStartedActivity.getStringExtra(EXTRA_DRAFT_ID))
+        SmsOutbox(app).use { cancelScheduledSms(app, it, checkNotNull(it.read(held.id))) }
+        statusRevision.value++
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("A scheduled text was not sent").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

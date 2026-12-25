@@ -2,6 +2,9 @@ package dev.bytebaker.folio.transport
 
 import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ContentUris
@@ -17,6 +20,7 @@ import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import dev.bytebaker.folio.MessagingActions
+import dev.bytebaker.folio.NotificationPrivacy
 import dev.bytebaker.folio.phoneKey
 import dev.bytebaker.folio.deliveryReportsEnabled
 import dev.bytebaker.folio.holdsSmsRole
@@ -86,6 +90,8 @@ internal interface OutboundRadio {
     fun split(entry: ComposeEntry): List<String>
     fun insertOutbox(entry: ComposeEntry): Long
     fun submit(entry: ComposeEntry, parts: List<String>)
+    /** The text did not reach the modem, or Android did not confirm that it accepted the text. */
+    fun notSent(entry: ComposeEntry) {}
 }
 
 internal class DeviceRadio(private val context: Context) : OutboundRadio {
@@ -110,6 +116,8 @@ internal class DeviceRadio(private val context: Context) : OutboundRadio {
         if (parts.size == 1) radio.sendTextMessage(entry.recipient, null, parts.single(), sent.single(), delivered?.single())
         else radio.sendMultipartTextMessage(entry.recipient, null, ArrayList(parts), sent, delivered)
     }
+
+    override fun notSent(entry: ComposeEntry) = notifyUnsent(context, entry)
 }
 
 internal fun smsRecipients(input: String, country: String): List<String>? {
@@ -133,11 +141,12 @@ internal fun sendOnce(store: SmsOutbox, radio: OutboundRadio, draft: ComposeEntr
     if (parts.size !in 1..255) return "This text has too many SMS parts."
     val ownRow = radio.ownsProviderWrites()
     val attempts = store.claimRecipients(message, numbers, parts.size, due)
-    for (attempt in attempts) submitClaimed(store, radio, attempt, parts, ownRow)
+    // Alert only after every recipient had its turn.
+    attempts.filterNot { submitClaimed(store, radio, it, parts, ownRow) }.forEach { store.read(it.id)?.let(radio::notSent) }
     return null
 }
 
-private fun submitClaimed(store: SmsOutbox, radio: OutboundRadio, message: ComposeEntry, parts: List<String>, ownRow: Boolean) {
+private fun submitClaimed(store: SmsOutbox, radio: OutboundRadio, message: ComposeEntry, parts: List<String>, ownRow: Boolean): Boolean {
     try {
         // Android persists non-default sends. Only the role holder may write an outbox row.
         if (ownRow) {
@@ -146,14 +155,17 @@ private fun submitClaimed(store: SmsOutbox, radio: OutboundRadio, message: Compo
         }
         if (radio.ownsProviderWrites() != ownRow || !radio.available(message.sim)) {
             store.failedBeforeSubmission(message.id)
-            return
+            return false
         }
     } catch (_: RuntimeException) {
         store.failedBeforeSubmission(message.id)
-        return
+        return false
     }
     // A binder failure after crossing the dispatch boundary can have an unknown result.
-    try { radio.submit(message, parts) } catch (_: RuntimeException) { return }
+    return try { radio.submit(message, parts); true } catch (_: RuntimeException) {
+        store.lost(message.id)
+        false
+    }
 }
 
 internal fun mirrorSubmission(context: Context, store: SmsOutbox, id: String) {
@@ -169,6 +181,8 @@ internal fun mirrorResult(context: Context, store: SmsOutbox, id: String) {
     val type = when (entry.status) {
         SendStatus.FAILED, SendStatus.INCOMPLETE -> Sms.MESSAGE_TYPE_FAILED
         SendStatus.SENT, SendStatus.DELIVERED -> Sms.MESSAGE_TYPE_SENT
+        // Without this, the text would stay in the hidden outbox.
+        SendStatus.UNCONFIRMED -> if (entry.lost) Sms.MESSAGE_TYPE_FAILED else return
         else -> return
     }
     val values = ContentValues().apply {
@@ -198,6 +212,13 @@ internal fun reconcileOutbound(context: Context) {
     }
 }
 
+internal fun notifyUnsent(context: Context, entry: ComposeEntry) {
+    if (NotificationPrivacy(context).silent) return
+    notifyComposer(context, entry.noticeId,
+        NotificationChannel("unsent_sms", "Unsent messages", NotificationManager.IMPORTANCE_DEFAULT),
+        if (entry.status == SendStatus.DRAFT) "Message not sent" else entry.status.label, "Tap to review the message", Notification.VISIBILITY_PUBLIC)
+}
+
 class SmsStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val uri = intent.data ?: return
@@ -212,7 +233,17 @@ class SmsStatusReceiver : BroadcastReceiver() {
         transportIo.execute {
             try {
                 SmsOutbox(context.applicationContext).use { store ->
-                    if (uri.authority == SENT) store.recordSent(id, part, result) else store.recordDelivered(id, part)
+                    if (uri.authority == DELIVERY) store.recordDelivered(id, part)
+                    // Android can repeat a result. Only a new one may change the alert.
+                    else if (store.recordSent(id, part, result)) store.read(id)?.let { entry ->
+                        when (entry.status) {
+                            SendStatus.FAILED, SendStatus.INCOMPLETE -> notifyUnsent(context, entry)
+                            SendStatus.SENT, SendStatus.DELIVERED ->
+                                if (store.batch(entry.noticeId).all { it.status == SendStatus.SENT || it.status == SendStatus.DELIVERED })
+                                    cancelComposerNotice(context, entry.noticeId)
+                            else -> Unit
+                        }
+                    }
                     mirrorResult(context, store, id)
                 }
             } catch (_: RuntimeException) {

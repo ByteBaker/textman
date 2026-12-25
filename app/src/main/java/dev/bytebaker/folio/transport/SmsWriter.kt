@@ -87,6 +87,8 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
 
     fun newDraft(address: String, body: String, sim: Int) {
         flush()
+        // Starting again is the review that the alert asked for.
+        entry?.let { cancelComposerNotice(app, it.noticeId) }
         runWork {
             val draft = store.newDraft(address, body, sim)
             post { recipients = emptyList(); entry = draft; problem = null; refreshStatus() }
@@ -129,7 +131,12 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
         busy = true
         main.removeCallbacks(saveDraft)
         runWork {
-            val message = sendOnce(store, DeviceRadio(app), item.copy(sim = sim))
+            // The person may have left this screen, so a problem shown here is not enough.
+            val message = try { sendOnce(store, DeviceRadio(app), item.copy(sim = sim)) } catch (failure: RuntimeException) {
+                notifyUnsent(app, item.copy(status = SendStatus.UNCONFIRMED))
+                throw failure
+            }
+            if (message != null) notifyUnsent(app, item)
             mirrorSubmission(app, store, item.id)
             val result = store.read(item.id)?.let(::display)
             val group = batch(result)

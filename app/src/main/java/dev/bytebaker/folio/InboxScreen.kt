@@ -64,6 +64,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.bytebaker.folio.transport.UnsentSms
+import dev.bytebaker.folio.transport.composerIntent
+import dev.bytebaker.folio.transport.SmsOutbox
+import dev.bytebaker.folio.transport.readOutbox
+import dev.bytebaker.folio.transport.statusRevision
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -343,6 +350,7 @@ private fun InboxScreen(model: InboxModel,
                 IconButton(onClick = host::dismissContactOffer) { Icon(Icons.Default.Close, "Dismiss contacts suggestion") }
             }
         }
+        if (showFolders && selected.isEmpty() && model.source == InboxSource.PHONE) HeldSmsBanner()
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
                 searching && !setup && !archiveSearch -> GlobalSearchResults(model)
@@ -386,7 +394,7 @@ private fun InboxScreen(model: InboxModel,
                             FolderPager(pager, model, stackTime, selected, onPick,
                                 swipeEnabled = selected.isEmpty())
                         } else {
-                            FolderPage(filter, model.rows.takeUnless { model.rowsPending || model.loading || (model.loadingHistory && it.isEmpty()) },
+                            FolderPage(model.unsent, filter, model.rows.takeUnless { model.rowsPending || model.loading || (model.loadingHistory && it.isEmpty()) },
                                 rememberLazyListState(), stackTime, selected,
                                 onPick, model::open, clearFilters = { model.filter(filter.copy(unread = false, query = "")) })
                         }
@@ -440,18 +448,35 @@ private fun GlobalSearchResults(model: InboxModel) {
     }
     LazyColumn {
         items(results.senders, key = { "sender:${it.matchId}" }) { row ->
-            SearchHit(row) { model.open(row) }
+            SearchHit(row, model.unsent[row.matchId]?.label) { model.open(row) }
         }
         if (results.moreSenders) item { TextButton(onClick = model::moreSearchSenders) { Text("More conversations") } }
         items(results.messages, key = { "message:${it.matchId}" }) { row ->
-            SearchHit(row) { model.open(row) }
+            SearchHit(row, model.unsent[row.matchId]?.label) { model.open(row) }
         }
         if (results.moreMessages) item { TextButton(onClick = model::moreSearchMessages) { Text("More messages") } }
     }
 }
 
+/** A held text has no message row and its alert can be off, so the inbox itself has to say so. */
 @Composable
-private fun SearchHit(row: InboxRow, open: () -> Unit) {
+private fun HeldSmsBanner() {
+    val context = LocalContext.current
+    val revision by statusRevision.collectAsState()
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
+    val held by produceState(emptyList<String>(), revision, resumed) { value = withContext(Dispatchers.IO) { readOutbox(context, emptyList(), SmsOutbox::held) } }
+    val first = held.firstOrNull() ?: return
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(if (held.size == 1) "A scheduled text was not sent" else "${held.size} scheduled texts were not sent",
+            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { context.startActivity(composerIntent(context, first)) }) { Text("Review") }
+    }
+}
+
+@Composable
+private fun SearchHit(row: InboxRow, unsent: String?, open: () -> Unit) {
     val contact = rememberContact(row.address)
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         SenderAvatar(row.address, contact = contact)
@@ -461,7 +486,7 @@ private fun SearchHit(row: InboxRow, open: () -> Unit) {
                 InboxSender(row, contact, Modifier.weight(1f).padding(end = 4.dp))
                 PreviewTime(row)
             }
-            InboxSnippet(row.preview)
+            InboxSnippet(row.preview, unsent = unsent)
         }
     }
 }
@@ -498,7 +523,7 @@ private fun FolderPager(pager: PagerState, model: InboxModel, stackTime: Boolean
         val rows = actual ?: lastPublished ?: adjacentRows(model, folder, filter.unread)
         val accessibility = if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
         Box(Modifier.fillMaxSize().testTag("Folder page " + (folder?.label ?: "Starred")).then(accessibility)) {
-            FolderPage(expected, rows?.takeUnless { it.isEmpty() && model.loadingHistory }, listStates[index], stackTime,
+            FolderPage(model.unsent, expected, rows?.takeUnless { it.isEmpty() && model.loadingHistory }, listStates[index], stackTime,
                 selected, onPick = { row ->
                     if (model.filters == expected && !model.rowsPending && !model.loadingHistory && model.inboxRevision == revision) pick(row)
                 },
@@ -529,14 +554,14 @@ private fun adjacentRows(model: InboxModel, folder: Category?, unread: Boolean):
 }
 
 @Composable
-private fun FolderPage(filter: Filters, rows: List<InboxRow>?, listState: LazyListState, stackTime: Boolean,
+private fun FolderPage(unsent: Map<Long, UnsentSms>, filter: Filters, rows: List<InboxRow>?, listState: LazyListState, stackTime: Boolean,
     selected: Set<Long>, onPick: (InboxRow) -> Unit,
     open: (InboxRow) -> Unit, clearFilters: () -> Unit) {
     when {
         rows == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
         rows.isNotEmpty() -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = composeClearance)) {
             items(rows, key = { if (filter.starred) it.matchId else it.address }) { row ->
-                Preview(row, stackTime, row.matchId in selected, onLongClick = { onPick(row) }) {
+                Preview(row, unsent[row.matchId]?.label, stackTime, row.matchId in selected, onLongClick = { onPick(row) }) {
                     if (selected.isEmpty()) open(row) else onPick(row)
                 }
             }
@@ -564,7 +589,7 @@ private fun EmptyFolder(category: Category?, clear: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun Preview(row: InboxRow, stackTime: Boolean, selected: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun Preview(row: InboxRow, unsent: String?, stackTime: Boolean, selected: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val modern = LocalInterfaceStyle.current == InterfaceStyle.MODERN
     val frame = if (modern) Modifier.padding(horizontal = 8.dp, vertical = 1.dp).clip(MaterialTheme.shapes.medium)
@@ -592,7 +617,7 @@ private fun Preview(row: InboxRow, stackTime: Boolean, selected: Boolean, onLong
                 }
                 Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Top) {
                     Box(Modifier.weight(1f).padding(end = 10.dp)) {
-                        InboxSnippet(row.preview, Modifier.widthIn(max = 215.dp), selected)
+                        InboxSnippet(row.preview, Modifier.widthIn(max = 215.dp), selected, unsent)
                     }
                     if (row.unreadCount > 0u) Text(row.unreadCount.toString(),
                         Modifier.background(colors.primary, CircleShape).padding(horizontal = 6.dp, vertical = 1.dp)
@@ -616,9 +641,9 @@ private fun InboxSender(row: InboxRow, contact: ContactBadge?, modifier: Modifie
 }
 
 @Composable
-private fun InboxSnippet(body: String, modifier: Modifier = Modifier, selected: Boolean = false) {
+private fun InboxSnippet(body: String, modifier: Modifier = Modifier, selected: Boolean = false, unsent: String? = null) {
     val offset = LocalMessageTextSize.current.offset
-    Text(body, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    Text(if (unsent == null) body else "$unsent · $body", modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
         fontSize = (13 + offset).sp, lineHeight = (18 + offset).sp,
         color = MaterialTheme.colorScheme.inboxPreviewColor(selected))
 }

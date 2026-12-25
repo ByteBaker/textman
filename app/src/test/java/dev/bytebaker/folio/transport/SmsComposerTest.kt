@@ -311,9 +311,32 @@ class SmsComposerTest {
                 assertTrue(store.recent().isEmpty())
             }
             ui.onNodeWithText("Cancel scheduled SMS").performClick()
-            ui.waitUntil(10_000) { ui.onAllNodesWithText("Synthetic scheduled text").fetchSemanticsNodes().isNotEmpty() }
+            // The text is also visible while it is scheduled. Only the editable draft has a Send button.
+            ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Send SMS").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Synthetic scheduled text").assertIsDisplayed()
             SmsOutbox(app).use { store -> assertTrue(store.scheduled().isEmpty()) }
         }
     }
 
+
+    @Test fun anUnsentAlertOpensTheFailedMessageForReview() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val failed = SmsOutbox(app).use { store ->
+            val draft = store.newDraft("5550101", "Running late", 7)
+            store.claimRecipients(draft, listOf(draft.recipient), 1, 0L)
+            store.recordSent(draft.id, 0, android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE)
+            checkNotNull(store.read(draft.id))
+        }
+        notifyUnsent(app, failed)
+        val notice = app.getSystemService(android.app.NotificationManager::class.java).activeNotifications.single().notification
+        val open = shadowOf(notice.contentIntent).savedIntent
+        ActivityScenario.launch<SmsComposeActivity>(open).use {
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(SendStatus.FAILED.label).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Running late").assertIsDisplayed()
+            ui.onNodeWithText("Edit draft").performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Send SMS").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Running late").assertIsDisplayed()
+            ui.onNodeWithText("5550101").assertIsDisplayed()
+        }
+    }
 }
