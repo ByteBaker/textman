@@ -93,7 +93,8 @@ private fun BackupAction(label: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory: Boolean, enabled: Boolean, failedAt: Long) {
+private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory: Boolean, enabled: Boolean,
+    canRead: Boolean, failedAt: Long) {
     val scope = rememberCoroutineScope()
     var cadence by remember { mutableStateOf(schedule.cadence) }
     var latestOnly by remember { mutableStateOf(store.keepLatestOnly) }
@@ -136,10 +137,13 @@ private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory
                 }) { Text(choice.label, textAlign = TextAlign.Center) }
         }
     }
-    if (cadence != BackupCadence.OFF && failedAt > 0L) {
-        Text("Automatic backup failed on ${timestamp(failedAt)}. Check for messages and free storage.",
-            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+    val problem = when {
+        cadence == BackupCadence.OFF -> null
+        !canRead -> "Automatic backup can’t run while SMS access is off. Allow it from the inbox."
+        failedAt > 0L -> "Automatic backup failed on ${timestamp(failedAt)}. Check free storage."
+        else -> null
     }
+    if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
     SettingsToggle("Keep latest backup only", latestOnly, enabled = enabled, horizontalPadding = 0.dp) { keepLatest ->
         latestOnly = keepLatest
         save { store.setKeepLatestOnly(keepLatest) }
@@ -170,7 +174,11 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
     var reviewedShare by remember { mutableStateOf<BackupInfo?>(null) }
     var message by remember { mutableStateOf("") }
     var canWrite by remember { mutableStateOf(context.holdsSmsRole()) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { canWrite = context.holdsSmsRole() }
+    var canRead by remember { mutableStateOf(model.canReadPhone()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        canWrite = context.holdsSmsRole()
+        canRead = model.canReadPhone()
+    }
     DisposableEffect(pending) {
         val snapshot = pending
         onDispose { snapshot?.close() }
@@ -245,7 +253,7 @@ internal fun BackupSettings(model: InboxModel, appearance: AppearanceStore) {
         if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium)
         key(optionsRevision) {
             BackupOptions(store, schedule, catalog.older.isNotEmpty(), enabled = !busy,
-                failedAt = remember(revision) { store.automaticFailure })
+                canRead = canRead, failedAt = remember(revision) { store.automaticFailure })
         }
         HorizontalDivider(Modifier.padding(top = 4.dp))
         BackupHeading("Restore messages")

@@ -50,6 +50,8 @@ private val notXml = Regex("""[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\x{10000}-\x{10FFF
 /** Backup and restore must both compare the text that the file can hold. */
 private fun String.xmlText() = replace(notXml, "\uFFFD")
 
+private class NoMessages : IllegalArgumentException()
+
 private fun ByteArray.encoded() = Base64.encodeToString(this, Base64.NO_WRAP)
 
 private data class TextMessage(
@@ -166,7 +168,7 @@ private suspend fun writeSnapshot(file: File, created: Long = System.currentTime
                 .attribute(null, "locked", (sms.flags shr 1).toString())
                 .endTag(null, "sms").text("\n")
         }
-        require(count > 0)
+        if (count == 0) throw NoMessages()
         xml.flush()
         stream.write("</smses>".toByteArray())
         stream.channel.position(0)
@@ -186,7 +188,7 @@ internal class SmsBackup(context: Context) {
 
     val keepLatestOnly get() = prefs.getBoolean("latest_only", true)
 
-    /** When the last automatic backup failed, or 0 after any later backup succeeds. */
+    /** When the last automatic backup failed, or 0 once a later run succeeds or has nothing to save. */
     val automaticFailure get() = prefs.getLong("failed_at", 0L)
 
     private suspend fun <T> serialized(action: suspend () -> T) =
@@ -273,7 +275,13 @@ internal class SmsBackup(context: Context) {
             save { schedule.cadence == cadence }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
+        } catch (_: NoMessages) {
+            prefs.edit { remove("failed_at") }
+            backupRevision.update { it + 1L }
+            null
         } catch (failure: Exception) {
+            // Settings reports lost SMS access from the permission itself.
+            if (!canRead()) return@serialized null
             prefs.edit { putLong("failed_at", System.currentTimeMillis()) }
             backupRevision.update { it + 1L }
             throw failure
