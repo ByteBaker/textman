@@ -208,9 +208,8 @@ internal fun businessSenderName(address: String): String? = businessSenderId(add
     knownSender(address)?.group ?: if (id == "INDIGO") registeredSenderId(address) ?: address.trim() else id
 }
 
-/** One block can cover several sender IDs of these businesses. */
-internal fun isBusinessSender(address: String): Boolean =
-    registeredSenderId(address) != null || knownSender(address) != null
+/** One block covers every sender ID of a listed business. */
+internal fun isBusinessSender(address: String): Boolean = knownSender(address) != null
 
 internal fun knownBusinessSenderName(address: String): String? = knownSender(address)?.name
 

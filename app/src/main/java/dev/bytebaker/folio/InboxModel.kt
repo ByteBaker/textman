@@ -146,7 +146,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
 
     internal suspend fun blockedSenders(): List<BlockedSender>? = fromCompleteInbox { data ->
         (data.blocklist().map { BlockedSender(it, false) } + data.promotionBlocklist().map { BlockedSender(it, true) })
-            .sortedBy { it.address.removePrefix(HEADER_KEY) }
+            .sortedBy { it.address }
     }
 
     internal suspend fun businessCleanupCandidates(): List<CleanupCandidate>? =
@@ -694,13 +694,13 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Phone numbers have no message type, so they are always blocked completely. */
+    /** Only a business has separate promotions. Blocking them must leave every other selected sender alone. */
     internal fun block(addresses: Set<String>, promotionsOnly: Boolean, revision: Long) {
         if (revision != inboxRevision) return
         editInbox(revision) { data ->
             for (address in addresses) {
-                if (promotionsOnly && isBusinessSender(address)) data.blockPromotions(address)
-                else data.setMailbox(address, Mailbox.BLOCKED)
+                if (!promotionsOnly) data.setMailbox(address, Mailbox.BLOCKED)
+                else if (isBusinessSender(address)) data.blockPromotions(address)
             }
         }
     }

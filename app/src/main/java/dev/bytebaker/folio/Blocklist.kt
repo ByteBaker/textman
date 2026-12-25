@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -22,9 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import uniffi.organizer.promotionalHeader
 import uniffi.organizer.savedArchivedSenders
-import uniffi.organizer.savedBlockedPromotions
 import uniffi.organizer.savedBlockedSenders
 
 internal fun String.senderKey(country: String): String = senderAlias(this, country) ?: trim()
@@ -39,11 +39,9 @@ private fun Context.senderMatches(address: String, senders: List<String>): Boole
 private fun Context.savedPhoneChanges() = getSharedPreferences("phone", Context.MODE_PRIVATE)
     .getString("changes", null).orEmpty()
 
-internal fun Context.isBlockedSender(address: String): Boolean {
-    val saved = savedPhoneChanges()
-    return senderMatches(address, savedBlockedSenders(saved)) ||
-        promotionalHeader(address) && senderMatches(address, savedBlockedPromotions(saved))
-}
+// Texts from a promotional ID never alert, so notifications only need to check full blocks.
+internal fun Context.isBlockedSender(address: String): Boolean =
+    senderMatches(address, savedBlockedSenders(savedPhoneChanges()))
 
 internal fun Context.isLockedArchiveSender(address: String): Boolean =
     getSharedPreferences("archive", Context.MODE_PRIVATE).getBoolean("locked", false) &&
@@ -51,14 +49,17 @@ internal fun Context.isLockedArchiveSender(address: String): Boolean =
 
 internal data class BlockedSender(val address: String, val promotionsOnly: Boolean)
 
-/** A registered business ID carries its message type, so its promotions can be blocked separately. */
+/** A listed business uses separate IDs for promotions and for service texts such as OTPs. */
 @Composable
-internal fun BlockBusinessDialog(onDismiss: () -> Unit, onBlock: (promotionsOnly: Boolean) -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Block sender?") },
+internal fun BlockBusinessDialog(otherSenders: Boolean = false, onDismiss: () -> Unit, onBlock: (promotionsOnly: Boolean) -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (otherSenders) "Block selected senders?" else "Block sender?") },
         text = {
-            Column {
-                Text("Block promotions hides texts sent as promotions. OTPs, payments and other alerts still arrive.")
-                Text("Block everything also hides OTPs and payment alerts from this business.",
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Block promotions hides texts from a business’s promotional IDs, unless TextMan finds an OTP in them. " +
+                    "Its service texts, such as payment alerts, still arrive.")
+                if (otherSenders) Text("You also selected phone numbers or other senders. Only Block everything blocks them.",
+                    Modifier.padding(top = 8.dp))
+                Text("Block everything also hides OTPs and payment alerts.",
                     Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
             }
         },
@@ -90,12 +91,11 @@ internal fun BlocklistScreen(model: InboxModel) {
         if (rows.isEmpty()) item { Text("No blocked senders", Modifier.padding(16.dp)) }
         items(rows, key = { it.address }) { (address, promotionsOnly) ->
             val contact = rememberContact(address)
-            val name = address.removePrefix(HEADER_KEY)
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                SenderAvatar(name, contact = contact)
+                SenderAvatar(address, contact = contact)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    ContactTitle(knownBusinessSenderName(address) ?: name, contact,
+                    ContactTitle(knownBusinessSenderName(address) ?: address, contact,
                         fontSize = MaterialTheme.typography.bodyLarge.fontSize)
                     if (promotionsOnly) Text("Promotions only", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)

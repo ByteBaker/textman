@@ -16,7 +16,7 @@ use siphasher::sip::SipHasher13;
 use std::{
     collections::{HashMap, HashSet},
     hash::Hasher,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 uniffi::setup_scaffolding!();
@@ -42,6 +42,7 @@ struct Message {
     category: Category,
     group: Option<String>,
     separate_folder: bool,
+    promotional: OnceLock<bool>,
 }
 
 impl From<PhoneSms> for Message {
@@ -95,7 +96,16 @@ impl Message {
             category,
             group: None,
             separate_folder: false,
+            promotional: OnceLock::new(),
         }
+    }
+
+    /// Uses the sender ID, never the wording. A detected OTP always stays visible.
+    fn promotional(&self) -> bool {
+        *self.promotional.get_or_init(|| {
+            classification::header_category(&self.address) == Some(Category::Promotions)
+                && classification::verification_code(&self.address, &self.body).is_none()
+        })
     }
 
     fn folder_category(&self, changes: &Changes, grouped: Option<Category>) -> Category {
@@ -139,6 +149,10 @@ impl Thread {
     }
 }
 
+fn listed(senders: &HashSet<String>, address: &str, group: Option<&str>) -> bool {
+    senders.contains(address) || group.is_some_and(|key| senders.contains(key))
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Changes {
     categories: HashMap<String, Category>,
@@ -162,17 +176,17 @@ struct Changes {
 
 impl Changes {
     fn mailbox(&self, sms: &Message) -> Option<Mailbox> {
-        self.mailbox_at(&sms.address, sms.group.as_deref())
+        let group = sms.group.as_deref();
+        if listed(&self.blocked_promotions, &sms.address, group) && sms.promotional() {
+            Some(Mailbox::Blocked)
+        } else {
+            self.mailbox_at(&sms.address, group)
+        }
     }
 
+    /// A promotion block is decided for each SMS, so it never blocks the sender.
     fn mailbox_at(&self, address: &str, group: Option<&str>) -> Option<Mailbox> {
-        let listed = |senders: &HashSet<String>| {
-            senders.contains(address) || group.is_some_and(|key| senders.contains(key))
-        };
-        if listed(&self.blocked)
-            || (listed(&self.blocked_promotions)
-                && classification::header_category(address) == Some(Category::Promotions))
-        {
+        if listed(&self.blocked, address, group) {
             Some(Mailbox::Blocked)
         } else {
             self.archive_at(address, group)
@@ -259,15 +273,6 @@ impl Changes {
                 return true;
             }
             self.blocked.insert(address.clone());
-            false
-        });
-        // These entries matched one promotional address before business IDs were grouped.
-        let promotions = &mut self.blocked_promotions;
-        self.blocked.retain(|address| {
-            if classification::header_category(address) != Some(Category::Promotions) {
-                return true;
-            }
-            promotions.insert(address.clone());
             false
         });
     }
@@ -458,14 +463,6 @@ pub fn open_phone_inbox(messages: Vec<PhoneSms>, saved: String) -> Arc<Inbox> {
 #[uniffi::export]
 pub fn saved_blocked_senders(saved: String) -> Vec<String> {
     Changes::from_saved(&saved).blocked.into_iter().collect()
-}
-
-#[uniffi::export]
-pub fn saved_blocked_promotions(saved: String) -> Vec<String> {
-    Changes::from_saved(&saved)
-        .blocked_promotions
-        .into_iter()
-        .collect()
 }
 
 #[uniffi::export]
@@ -721,7 +718,7 @@ impl Inbox {
         blocked
     }
 
-    /// Service, transactional and government texts from the same business stay visible.
+    /// Service texts and any text with a detected OTP stay visible.
     pub fn block_promotions(&self, address: String) {
         let key = self.aliases.get(&address).cloned().unwrap_or(address);
         let mut changes = self.changes.lock().unwrap();

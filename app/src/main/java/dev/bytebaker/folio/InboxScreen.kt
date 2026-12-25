@@ -417,7 +417,7 @@ private fun InboxScreen(model: InboxModel,
             model.moveRows(ids, category, selectionRevision); selected = emptySet(); moving = null
         }
     }
-    if (blocking) BlockBusinessDialog(onDismiss = { blocking = false }) { promotionsOnly ->
+    if (blocking) BlockBusinessDialog(!selectedAddresses().all(::isBusinessSender), onDismiss = { blocking = false }) { promotionsOnly ->
         model.block(selectedAddresses(), promotionsOnly, selectionRevision)
         blocking = false
         selected = emptySet()

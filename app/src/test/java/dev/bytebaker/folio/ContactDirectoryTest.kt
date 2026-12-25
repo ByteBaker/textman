@@ -110,7 +110,7 @@ class ContactDirectoryTest {
         assertNotEquals(aliases[national], aliases[second])
         assertNotEquals(aliases[national], aliases[other])
         assertNotEquals(aliases[national], aliases[overseas])
-        assertEquals("${HEADER_KEY}BANK", aliases["AB-BANK-S"])
+        assertNull(aliases["AB-BANK-S"])
         shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
         val denied = PhoneNumberGrouping.read(app)
         assertArrayEquals(granted.fingerprint, denied.fingerprint)

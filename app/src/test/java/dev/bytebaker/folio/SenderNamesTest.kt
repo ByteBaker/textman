@@ -53,21 +53,9 @@ class SenderNamesTest {
         }
     }
 
-    @Test fun unlistedHeadersGroupAcrossOperatorsAndTypesOnly() {
-        val key = "AX-UNLIST-P".senderKey("IN")
-        for (same in listOf("VM-UNLIST-S", "jd-UNLIST-t", "BZ-UNLIST", key)) assertEquals(same, key, same.senderKey("IN"))
-        for (other in listOf("AX-Unlist-P", "AX-UNLISX-P", "UNLIST", "AX-UNLIST-X")) assertNotEquals(other, key, other.senderKey("IN"))
-        // A header made of digits is neither a phone number nor a short code.
-        assertEquals("AX-620040-P".senderKey("IN"), "VM-620040".senderKey("IN"))
-        assertNotEquals("AX-620040-P".senderKey("IN"), "620040".senderKey("IN"))
-        assertFalse("AX-620040-P".senderKey("IN").all { it == '+' || it.isDigit() })
-        assertEquals("AX-Indigo-S".senderKey("IN"), "VM-Indigo-P".senderKey("IN"))
-        assertNotEquals("AX-Indigo-S".senderKey("IN"), "AX-INDIGO-S".senderKey("IN"))
-    }
-
-    @Test fun businessBlocksWarnForEveryGroupedSenderId() {
-        for (business in listOf("AX-HDFCBK-P", "HDFCBK", "MYJIO", "VM-UNLIST-S", "AX-620040-P")) assertTrue(business, isBusinessSender(business))
-        for (other in listOf("+919000000001", "56161", "620040", "Mira")) assertFalse(other, isBusinessSender(other))
+    @Test fun onlyListedBusinessesOfferAPromotionBlock() {
+        for (business in listOf("AX-HDFCBK-P", "HDFCBK", "MYJIO")) assertTrue(business, isBusinessSender(business))
+        for (other in listOf("+919000000001", "56161", "620040", "Mira", "VM-UNLIST-S")) assertFalse(other, isBusinessSender(other))
     }
 
     @Test fun logosRequireTheExactRegisteredIdentity() {
