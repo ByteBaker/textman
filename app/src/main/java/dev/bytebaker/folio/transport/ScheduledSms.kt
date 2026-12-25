@@ -1,7 +1,6 @@
 package dev.bytebaker.folio.transport
 
 import android.app.AlarmManager
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -29,7 +28,7 @@ private fun restoreStoredAlarms(app: Context) {
         val late = store.blockSchedulesBefore(earliest)
         if (late.isNotEmpty()) statusRevision.update { it + 1 }
         store.eachScheduleFrom(earliest) { id, due -> arm(app, id, due) }
-        late.forEach { notifyUnsent(app, store.read(it)) }
+        late.forEach { id -> store.read(id)?.let { notifyUnsent(app, it) } }
     }
 }
 
@@ -52,7 +51,7 @@ internal fun scheduleSms(context: Context, store: SmsOutbox, entry: ComposeEntry
 }
 
 internal fun cancelScheduledSms(context: Context, store: SmsOutbox, entry: ComposeEntry) {
-    context.getSystemService(NotificationManager::class.java).cancel(entry.id, COMPOSER_NOTICE)
+    cancelComposerNotice(context, entry.id)
     if (store.unschedule(entry.id, entry.due, blocked = false) && entry.due > 0)
         context.getSystemService(AlarmManager::class.java).cancel(scheduledAlarm(context, entry.id, entry.due))
 }
@@ -60,7 +59,8 @@ internal fun cancelScheduledSms(context: Context, store: SmsOutbox, entry: Compo
 internal fun sendScheduled(store: SmsOutbox, radio: OutboundRadio, id: String, due: Long, now: Long) {
     val entry = store.read(id) ?: return
     if (due <= 0 || entry.due != due || due > now || entry.status != SendStatus.SCHEDULED) return
-    if (due < now - SCHEDULE_GRACE_MS || sendOnce(store, radio, entry, due) != null) store.unschedule(id, due, blocked = true)
+    if ((due < now - SCHEDULE_GRACE_MS || sendOnce(store, radio, entry, due) != null) && store.unschedule(id, due, blocked = true))
+        store.read(id)?.let(radio::notSent)
 }
 
 class ScheduledSmsReceiver : BroadcastReceiver() {
@@ -83,7 +83,6 @@ class ScheduledSmsReceiver : BroadcastReceiver() {
                     } else {
                         sendScheduled(store, DeviceRadio(app), id, due, now)
                         mirrorSubmission(app, store, id)
-                        store.batch(id).ifEmpty { listOf(store.read(id)) }.forEach { notifyUnsent(app, it) }
                     }
                 }
             } catch (_: RuntimeException) {

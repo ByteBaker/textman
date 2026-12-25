@@ -54,6 +54,9 @@ internal fun notifyComposer(context: Context, id: String, channel: NotificationC
     manager.notify(id, COMPOSER_NOTICE, notification)
 }
 
+internal fun cancelComposerNotice(context: Context, id: String) =
+    context.getSystemService(NotificationManager::class.java).cancel(id, COMPOSER_NOTICE)
+
 /** Android protects this service with the signature-level quick reply permission. */
 class QuickReplyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null

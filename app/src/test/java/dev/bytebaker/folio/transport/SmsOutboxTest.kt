@@ -15,10 +15,13 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Looper
 import android.telephony.SmsManager
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import android.telephony.SubscriptionManager
 import androidx.test.core.app.ActivityScenario
 import dev.bytebaker.folio.MainActivity
+import dev.bytebaker.folio.NotificationPrivacy
+import dev.bytebaker.folio.SyntheticSmsProvider
 import dev.bytebaker.folio.deliveryReportsEnabled
 import dev.bytebaker.folio.setDeliveryReportsEnabled
 import org.junit.Assert.*
@@ -27,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowTelephony
 import org.robolectric.shadows.ShadowSubscriptionManager
 import org.robolectric.annotation.Config
@@ -48,6 +52,8 @@ class SmsOutboxTest {
         var throwsOnSubmit = false
         var removeSimAfterInsert = false
         val submissions = mutableListOf<Pair<String, Int>>()
+        val notSent = mutableListOf<SendStatus>()
+        override fun notSent(entry: ComposeEntry) { notSent += entry.status }
         override fun ownsProviderWrites() = owns
         override fun requestsDeliveryReports() = true
         override fun available(sim: Int) = sim in sims
@@ -420,6 +426,7 @@ class SmsOutboxTest {
             assertEquals(SendStatus.UNCONFIRMED, it.read(draft.id)?.status)
             assertNull(sendOnce(it, radio, draft))
             assertEquals(1, radio.submissions.size)
+            assertEquals(listOf(SendStatus.UNCONFIRMED), radio.notSent)
             it.recordSent(draft.id, 0, Activity.RESULT_OK)
             it.recordSent(draft.id, 1, 1)
             assertEquals(SendStatus.INCOMPLETE, it.read(draft.id)?.status)
@@ -476,6 +483,72 @@ class SmsOutboxTest {
         val notice = app.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
         assertEquals(draft.id, shadowOf(notice.contentIntent).savedIntent.getStringExtra(EXTRA_DRAFT_ID))
         assertFalse(notice.extras.toString().contains("5550101"))
+
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+        report(1, SmsManager.RESULT_ERROR_NO_SERVICE)
+        assertTrue("A repeated result must not bring back a dismissed alert", unsentTitles().isEmpty())
+    }
+
+    @Test fun turningOffSmsNotificationsAlsoTurnsOffUnsentAlerts() {
+        shadowOf(app as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        NotificationPrivacy(app).setSilent(true)
+        val draft = SmsOutbox(app).use { store ->
+            store.newDraft("5550101", "Hi", 7).also { sendOnce(store, FakeRadio().apply { parts = listOf("Hi") }, it) }
+        }
+        deliver(SmsStatusReceiver(), "folio-sms://sent/${draft.id}/0", result = SmsManager.RESULT_ERROR_NO_SERVICE)
+        assertTrue(unsentTitles().isEmpty())
+        SmsOutbox(app).use { assertEquals(SendStatus.FAILED, it.read(draft.id)?.status) }
+    }
+
+    /** Taps Send, then leaves the screen before the send starts. */
+    private fun sendAndLeave(beforeSend: () -> Unit): String {
+        val application = app as Application
+        shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.SEND_SMS)
+        shadowOf(application).denyPermissions(Manifest.permission.READ_PHONE_STATE)
+        ShadowSubscriptionManager.setDefaultSmsSubscriptionId(7)
+        val writer = SmsWriter(app)
+        writer.open("5550101", "Running late", null)
+        transportIo.submit {}.get(5, TimeUnit.SECONDS)
+        shadowOf(Looper.getMainLooper()).idle()
+        val draft = checkNotNull(writer.entry)
+        // The tap passes its own checks first. The queue then runs beforeSend and the send.
+        val tapped = CountDownLatch(1)
+        transportIo.execute { tapped.await(5, TimeUnit.SECONDS); beforeSend() }
+        writer.submit(draft, 7)
+        writer.close()
+        tapped.countDown()
+        transportIo.submit {}.get(5, TimeUnit.SECONDS)
+        shadowOf(Looper.getMainLooper()).idle()
+        return draft.id
+    }
+
+    @Test fun aSendThatFailsBeforeTheModemAlertsAfterLeavingTheScreen() {
+        val roles = shadowOf(app.getSystemService(RoleManager::class.java))
+        roles.addHeldRole(RoleManager.ROLE_SMS)
+        // This provider rejects the outbox row.
+        SyntheticSmsProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            val id = sendAndLeave {}
+            SmsOutbox(app).use { assertEquals(SendStatus.FAILED, it.read(id)?.status) }
+            assertEquals(listOf(SendStatus.FAILED.label), unsentTitles())
+        }
+    }
+
+    @Test fun aDraftHeldAfterTheTapAlertsAndASuccessfulRetryClearsIt() {
+        val id = sendAndLeave { shadowOf(app as Application).denyPermissions(Manifest.permission.SEND_SMS) }
+        assertEquals(listOf("Message not sent"), unsentTitles())
+        SmsOutbox(app).use { store ->
+            val draft = checkNotNull(store.read(id))
+            assertEquals(SendStatus.DRAFT, draft.status)
+            assertNull(sendOnce(store, FakeRadio().apply { parts = listOf("Running late") }, draft.copy(sim = 7)))
+        }
+        deliver(SmsStatusReceiver(), "folio-sms://sent/$id/0")
+        assertTrue(unsentTitles().isEmpty())
+    }
+
+    @Test fun aStorageFailureAfterTheTapAlertsThatTheStatusIsUnknown() {
+        sendAndLeave { SmsOutbox(app).use { it.writableDatabase.execSQL("DROP TABLE attempt") } }
+        assertEquals(listOf(SendStatus.UNCONFIRMED.label), unsentTitles())
     }
 
     @Test fun aSuccessfulSendDoesNotAlert() {
@@ -502,12 +575,16 @@ class SmsOutboxTest {
         deliver(ScheduledSmsReceiver(), "folio-schedule://sms/${blocked.first.id}/${blocked.second}",
             "dev.bytebaker.folio.SCHEDULED_SMS")
         assertEquals(2, unsentTitles().size)
+        app.getSystemService(NotificationManager::class.java).cancel(blocked.first.id, COMPOSER_NOTICE)
+        deliver(ScheduledSmsReceiver(), "folio-schedule://sms/${blocked.first.id}/${blocked.second}",
+            "dev.bytebaker.folio.SCHEDULED_SMS")
+        assertEquals("A repeated alarm must not bring back a dismissed alert", 1, unsentTitles().size)
         SmsOutbox(app).use { store ->
             for (item in listOf(late, blocked)) assertEquals(SendStatus.SCHEDULE_BLOCKED, store.read(item.first.id)?.status)
             assertEquals(listOf(future.first.id to future.second), store.scheduled())
             // Reviewing a held message inside the app also clears its alert.
             cancelScheduledSms(app, store, checkNotNull(store.read(late.first.id)))
         }
-        assertEquals(1, unsentTitles().size)
+        assertTrue(unsentTitles().isEmpty())
     }
 }

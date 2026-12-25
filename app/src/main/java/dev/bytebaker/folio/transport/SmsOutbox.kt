@@ -135,19 +135,20 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
             "id=?", arrayOf(id))
     }
 
-    fun recordSent(id: String, part: Int, result: Int) {
+    /** Returns false when this part already had a result. */
+    fun recordSent(id: String, part: Int, result: Int): Boolean =
         savePart(id, part, ContentValues().apply { put("sent", result) }, "sent IS NULL")
-    }
 
     fun recordDelivered(id: String, part: Int) {
         savePart(id, part, ContentValues().apply { put("delivered", 1) }, "delivered=0")
     }
 
-    private fun savePart(id: String, part: Int, values: ContentValues, condition: String) {
+    private fun savePart(id: String, part: Int, values: ContentValues, condition: String): Boolean {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            if (db.update("segment", values, "attempt=? AND part=? AND $condition", arrayOf(id, part.toString())) > 0) {
+            val changed = db.update("segment", values, "attempt=? AND part=? AND $condition", arrayOf(id, part.toString())) > 0
+            if (changed) {
                 db.execSQL("UPDATE attempt SET needs_mirror=1 WHERE id=? AND provider_id IS NOT NULL", arrayOf(id))
                 // The platform owns the sent copy for non-default sends. Keep only the status and recipient
                 // once every part succeeded. Failed or unconfirmed attempts still have text for manual review.
@@ -156,6 +157,7 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
                     arrayOf<Any>(id, id, Activity.RESULT_OK))
             }
             db.setTransactionSuccessful()
+            return changed
         } finally {
             db.endTransaction()
         }
