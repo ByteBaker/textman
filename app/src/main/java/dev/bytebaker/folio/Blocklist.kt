@@ -55,12 +55,11 @@ internal fun BlockBusinessDialog(otherSenders: Boolean = false, onDismiss: () ->
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (otherSenders) "Block selected senders?" else "Block sender?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Block promotions hides texts from sender IDs that end in -P, unless TextMan finds an OTP in them. " +
-                    "Texts from the business’s other IDs still arrive: payment alerts, but also some adverts.")
+                Text("Block everything hides all texts, including OTPs and payment alerts.", color = MaterialTheme.colorScheme.error)
                 if (otherSenders) Text("You also selected phone numbers or other senders. Only Block everything blocks them.",
                     Modifier.padding(top = 8.dp))
-                Text("Block everything also hides OTPs and payment alerts.",
-                    Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
+                Text("Block promotions hides texts from IDs that end in -P, unless TextMan finds an OTP in them. " +
+                    "Some adverts use other IDs and still arrive.", Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {

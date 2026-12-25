@@ -1842,7 +1842,7 @@ class InboxTest {
             shown(body)
             ui.onNodeWithText(body).performTouchInput { longClick() }
             option("Block")
-            ui.onNodeWithText("Block everything also hides OTPs", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("including OTPs and payment alerts", substring = true).assertIsDisplayed()
             ui.onNodeWithText(choice).performClick()
             ui.waitUntil(10_000) { ui.onAllNodesWithText(body).fetchSemanticsNodes().isEmpty() }
         }
