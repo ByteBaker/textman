@@ -1825,4 +1825,99 @@ class InboxTest {
         ui.onNodeWithContentDescription("Back").performClick()
         shown("Mira")
     }
+
+    @Test
+    fun blockingABusinessKeepsItsOtpsUnlessEverythingIsChosen() {
+        val app = ui.activity.application
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "AX-HDFCBK-P", "Loan offer", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(2, "VM-HDFCBK-S", "OTP: 004281", 2, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(3, "AX-HDFCBK-P", "OTP: 771245", 0, Sms.MESSAGE_TYPE_INBOX, 1)
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[InboxModel::class.java] }
+        fun block(folder: String, body: String, choice: String) {
+            ui.onNodeWithText(folder).performClick()
+            shown(body)
+            ui.onNodeWithText(body).performTouchInput { longClick() }
+            option("Block")
+            ui.onNodeWithText("including OTPs and payment alerts", substring = true).assertIsDisplayed()
+            ui.onNodeWithText(choice).performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(body).fetchSemanticsNodes().isEmpty() }
+        }
+        block("Promotions", "Loan offer", "Block promotions")
+        // An OTP from the same promotional ID stays in its folder and still opens.
+        shown("OTP: 771245")
+        ui.onNodeWithText("OTP: 771245").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Back to inbox").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("OTP: 771245"), model.conversation?.messages?.map { it.body })
+        ui.onNodeWithContentDescription("Back to inbox").performClick()
+        ui.onNodeWithText("Transactions").performClick()
+        shown("OTP: 004281")
+        for (address in listOf("AX-HDFCBK-P", "VM-HDFCBK-S", "HDFCBK")) assertFalse(address, app.isBlockedSender(address))
+
+        ui.onNodeWithContentDescription("More options").performClick()
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("Blocklist").performClick()
+        shown("Promotions only")
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
+
+        block("Transactions", "OTP: 004281", "Block everything")
+        ui.waitUntil(5_000) { app.isBlockedSender("VM-HDFCBK-S") }
+        ui.onNodeWithContentDescription("More options").performClick()
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("Blocklist").performClick()
+        shown("Unblock")
+        ui.onNodeWithText("Promotions only").assertDoesNotExist()
+        ui.onNodeWithText("Unblock").performClick()
+        shown("No blocked senders")
+        ui.waitUntil(5_000) { !app.isBlockedSender("AX-HDFCBK-P") && !app.isBlockedSender("VM-HDFCBK-S") }
+    }
+
+    @Test
+    fun blockingPromotionsNeverBlocksAPersonInTheSameSelection() {
+        val app = ui.activity.application
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "AX-HDFCBK-P", "Loan offer", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        store.add(2, "+919000000001", "Flat 20% off, shall we go?", 2, Sms.MESSAGE_TYPE_INBOX, 1)
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        ui.onNodeWithText("Promotions").performClick()
+        shown("Loan offer")
+        fun selectBothAndBlock() {
+            ui.onNodeWithText("Flat 20% off, shall we go?").performTouchInput { longClick() }
+            if (ui.onAllNodesWithText("Loan offer").fetchSemanticsNodes().isNotEmpty()) ui.onNodeWithText("Loan offer").performClick()
+            option("Block")
+        }
+        selectBothAndBlock()
+        ui.onNodeWithText("Only Block everything blocks them", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Block promotions").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithText("Loan offer").fetchSemanticsNodes().isEmpty() }
+        shown("Flat 20% off, shall we go?")
+        assertFalse(app.isBlockedSender("+919000000001"))
+    }
+
+    @Test
+    fun aTypedBusinessIdCanBlockOnlyPromotions() {
+        val app = ui.activity.application
+        val store = SyntheticSmsProvider().also { fixture = it }
+        ShadowContentResolver.registerProviderInternal("sms", store)
+        store.add(1, "AX-HDFCBK-P", "Loan offer", 1, Sms.MESSAGE_TYPE_INBOX, 1)
+        grantPhoneAccess()
+        dismissContactSuggestion()
+        ui.onNodeWithText("Promotions").performClick()
+        shown("Loan offer")
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[InboxModel::class.java] }
+        ui.runOnIdle { model.updateBlocklist("VM-HDFCBK-S", blocked = true, promotionsOnly = true) }
+        shown("No messages in Promotions")
+        ui.onNodeWithContentDescription("More options").performClick()
+        ui.onNodeWithText("Settings").performClick()
+        ui.onNodeWithText("Blocklist").performClick()
+        shown("HDFC Bank")
+        shown("Promotions only")
+        assertFalse(app.isBlockedSender("VM-HDFCBK-S"))
+    }
 }

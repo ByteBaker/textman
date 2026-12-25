@@ -144,7 +144,10 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         return result.takeIf { revision == inboxRevision && data === inbox && !loading && accessAvailable() }
     }
 
-    internal suspend fun blockedSenders(): List<String>? = fromCompleteInbox { it.blocklist() }
+    internal suspend fun blockedSenders(): List<BlockedSender>? = fromCompleteInbox { data ->
+        (data.blocklist().map { BlockedSender(it, false) } + data.promotionBlocklist().map { BlockedSender(it, true) })
+            .sortedBy { it.address }
+    }
 
     internal suspend fun businessCleanupCandidates(): List<CleanupCandidate>? =
         if (source == InboxSource.PHONE) fromCompleteInbox { it.businessCleanupCandidates() } else null
@@ -691,9 +694,27 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun updateBlocklist(address: String, blocked: Boolean) {
+    /** Only a business has separate promotions. Blocking them must leave every other selected sender alone. */
+    internal fun block(addresses: Set<String>, promotionsOnly: Boolean, revision: Long) {
+        if (revision != inboxRevision) return
+        editInbox(revision) { data ->
+            for (address in addresses) {
+                if (!promotionsOnly) data.setMailbox(address, Mailbox.BLOCKED)
+                else if (isBusinessSender(address)) data.blockPromotions(address)
+            }
+        }
+    }
+
+    internal fun blockThread(thread: Conversation, promotionsOnly: Boolean, revision: Long) {
+        if (isCurrentThread(thread, revision)) block(setOf(thread.address), promotionsOnly, revision)
+    }
+
+    internal fun updateBlocklist(address: String, blocked: Boolean, promotionsOnly: Boolean = false) {
         if (source != InboxSource.PHONE) return
-        editInbox { data -> data.setSenderBlocked(address.senderKey(app.dialCountry()), blocked) }
+        editInbox { data ->
+            val sender = address.senderKey(app.dialCountry())
+            if (promotionsOnly) data.blockPromotions(sender) else data.setSenderBlocked(sender, blocked)
+        }
     }
 
     fun markAllRead() {

@@ -56,6 +56,7 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
     var detailsId by remember(thread.address) { mutableStateOf<Long?>(null) }
     var messageLink by remember(thread.address) { mutableStateOf<MessageLink?>(null) }
     var archiving by remember { mutableStateOf(false) }
+    var blocking by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val dark = colors.isDarkPalette
@@ -123,7 +124,8 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
                 if (model.source == InboxSource.PHONE) {
                     DropdownMenuItem(text = { Text("Block") }, onClick = {
                         menu = false
-                        model.setThreadMailbox(thread, Mailbox.BLOCKED, revision)
+                        if (isBusinessSender(thread.address)) blocking = true
+                        else model.blockThread(thread, false, revision)
                     })
                 }
                 DropdownMenuItem(text = { Text("Select All") }, onClick = {
@@ -147,6 +149,10 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
         moving = false
     }
     messageLink?.let { MessageLinkActions(it, onDismiss = { messageLink = null }) }
+    if (blocking) BlockBusinessDialog(onDismiss = { blocking = false }) { promotionsOnly ->
+        blocking = false
+        model.blockThread(thread, promotionsOnly, revision)
+    }
     if (archiving) {
         AlertDialog(onDismissRequest = { archiving = false }, title = { Text("Archive this conversation?") },
             confirmButton = { TextButton(onClick = {

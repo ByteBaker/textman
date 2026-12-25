@@ -16,7 +16,7 @@ use siphasher::sip::SipHasher13;
 use std::{
     collections::{HashMap, HashSet},
     hash::Hasher,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 uniffi::setup_scaffolding!();
@@ -42,6 +42,7 @@ struct Message {
     category: Category,
     group: Option<String>,
     separate_folder: bool,
+    promotional: OnceLock<bool>,
 }
 
 impl From<PhoneSms> for Message {
@@ -95,7 +96,16 @@ impl Message {
             category,
             group: None,
             separate_folder: false,
+            promotional: OnceLock::new(),
         }
+    }
+
+    /// Uses the sender ID, never the wording. A detected OTP always stays visible.
+    fn promotional(&self) -> bool {
+        *self.promotional.get_or_init(|| {
+            classification::header_category(&self.address) == Some(Category::Promotions)
+                && classification::verification_code(&self.address, &self.body).is_none()
+        })
     }
 
     fn folder_category(&self, changes: &Changes, grouped: Option<Category>) -> Category {
@@ -139,6 +149,10 @@ impl Thread {
     }
 }
 
+fn listed(senders: &HashSet<String>, address: &str, group: Option<&str>) -> bool {
+    senders.contains(address) || group.is_some_and(|key| senders.contains(key))
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Changes {
     categories: HashMap<String, Category>,
@@ -150,6 +164,8 @@ struct Changes {
     mailboxes: HashMap<String, Mailbox>,
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     blocked: HashSet<String>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    blocked_promotions: HashSet<String>,
     #[serde(default)]
     unread_messages: HashSet<i64>,
     #[serde(default)]
@@ -160,11 +176,17 @@ struct Changes {
 
 impl Changes {
     fn mailbox(&self, sms: &Message) -> Option<Mailbox> {
-        self.mailbox_at(&sms.address, sms.group.as_deref())
+        let group = sms.group.as_deref();
+        if listed(&self.blocked_promotions, &sms.address, group) && sms.promotional() {
+            Some(Mailbox::Blocked)
+        } else {
+            self.mailbox_at(&sms.address, group)
+        }
     }
 
+    /// A promotion block is decided for each SMS, so it never blocks the sender.
     fn mailbox_at(&self, address: &str, group: Option<&str>) -> Option<Mailbox> {
-        if self.blocked.contains(address) || group.is_some_and(|key| self.blocked.contains(key)) {
+        if listed(&self.blocked, address, group) {
             Some(Mailbox::Blocked)
         } else {
             self.archive_at(address, group)
@@ -261,10 +283,11 @@ impl Changes {
             .into_iter()
             .map(|(address, mailbox)| (key(address), mailbox))
             .collect();
-        self.blocked = std::mem::take(&mut self.blocked)
-            .into_iter()
-            .map(key)
-            .collect();
+        for senders in [&mut self.blocked, &mut self.blocked_promotions] {
+            *senders = std::mem::take(senders).into_iter().map(key).collect();
+        }
+        self.blocked_promotions
+            .retain(|sender| !self.blocked.contains(sender));
     }
 
     fn group_categories(&mut self, inbox: &Inbox) {
@@ -457,6 +480,7 @@ pub fn saved_sender_rule_addresses(saved: String) -> Vec<String> {
     edits
         .blocked
         .into_iter()
+        .chain(edits.blocked_promotions)
         .chain(edits.mailboxes.into_keys())
         .chain(edits.categories.into_keys())
         .collect()
@@ -683,9 +707,29 @@ impl Inbox {
         blocked
     }
 
+    pub fn promotion_blocklist(&self) -> Vec<String> {
+        let changes = self.changes.lock().unwrap();
+        let mut blocked = changes
+            .blocked_promotions
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        blocked.sort_unstable();
+        blocked
+    }
+
+    /// Service texts and any text with a detected OTP stay visible.
+    pub fn block_promotions(&self, address: String) {
+        let key = self.aliases.get(&address).cloned().unwrap_or(address);
+        let mut changes = self.changes.lock().unwrap();
+        changes.blocked.remove(&key);
+        changes.blocked_promotions.insert(key);
+    }
+
     pub fn set_sender_blocked(&self, address: String, blocked: bool) {
         let key = self.aliases.get(&address).cloned().unwrap_or(address);
         let mut changes = self.changes.lock().unwrap();
+        changes.blocked_promotions.remove(&key);
         if blocked {
             changes.blocked.insert(key);
         } else {

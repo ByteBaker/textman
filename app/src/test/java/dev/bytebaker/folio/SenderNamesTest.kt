@@ -1,8 +1,10 @@
 package dev.bytebaker.folio
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SenderNamesTest {
@@ -49,6 +51,11 @@ class SenderNamesTest {
         for (unknown in listOf("AX-Indigo-S", "VM-ICICIP-T", "620016", "Unlisted")) {
             assertNull(unknown, businessConversationId(unknown))
         }
+    }
+
+    @Test fun onlyListedBusinessesOfferAPromotionBlock() {
+        for (business in listOf("AX-HDFCBK-P", "HDFCBK", "MYJIO")) assertTrue(business, isBusinessSender(business))
+        for (other in listOf("+919000000001", "56161", "620040", "Mira", "VM-UNLIST-S")) assertFalse(other, isBusinessSender(other))
     }
 
     @Test fun logosRequireTheExactRegisteredIdentity() {
