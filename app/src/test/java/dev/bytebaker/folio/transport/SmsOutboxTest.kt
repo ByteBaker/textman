@@ -546,6 +546,63 @@ class SmsOutboxTest {
         assertTrue(unsentTitles().isEmpty())
     }
 
+    @Test fun aGroupSendHasOneAlertThatOpensTheWholeGroupUntilEveryoneIsSent() {
+        shadowOf(app as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val group = SmsOutbox(app).use { store ->
+            val draft = store.newDraft("5550101;5550102;5550103", "Hi", 7)
+            sendOnce(store, FakeRadio().apply { parts = listOf("Hi") }, draft)
+            store.batch(draft.id)
+        }
+        fun report(index: Int, result: Int) = deliver(SmsStatusReceiver(), "folio-sms://sent/${group[index].id}/0", result = result)
+        report(1, SmsManager.RESULT_ERROR_NO_SERVICE)
+        report(2, SmsManager.RESULT_ERROR_NO_SERVICE)
+        report(0, Activity.RESULT_OK)
+        assertEquals("One person's success must not hide another's failure", listOf(SendStatus.FAILED.label), unsentTitles())
+        val notice = app.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
+        assertEquals(group.first().id, shadowOf(notice.contentIntent).savedIntent.getStringExtra(EXTRA_DRAFT_ID))
+    }
+
+    @Test fun startingAgainFromAFailedMessageClearsItsAlert() {
+        shadowOf(app as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val failed = SmsOutbox(app).use { store ->
+            store.newDraft("5550101", "Hi", 7).also { sendOnce(store, FakeRadio().apply { parts = listOf("Hi") }, it) }
+        }
+        deliver(SmsStatusReceiver(), "folio-sms://sent/${failed.id}/0", result = SmsManager.RESULT_ERROR_NO_SERVICE)
+        assertEquals(1, unsentTitles().size)
+        fun drain() { transportIo.submit {}.get(5, TimeUnit.SECONDS); shadowOf(Looper.getMainLooper()).idle() }
+        val writer = SmsWriter(app)
+        try {
+            writer.open("", "", failed.id)
+            drain()
+            assertEquals("Looking at the message is not enough", 1, unsentTitles().size)
+            writer.newDraft("5550101", "Hi", 7)
+            drain()
+            assertTrue(unsentTitles().isEmpty())
+        } finally { writer.close(); drain() }
+    }
+
+    @Test fun schedulingAHeldDraftClearsItsAlert() {
+        val id = sendAndLeave { shadowOf(app as Application).denyPermissions(Manifest.permission.SEND_SMS) }
+        assertEquals(listOf("Message not sent"), unsentTitles())
+        shadowOf(app as Application).grantPermissions(Manifest.permission.SEND_SMS)
+        SmsOutbox(app).use { store ->
+            assertTrue(scheduleSms(app, store, checkNotNull(store.read(id)).copy(sim = 7), System.currentTimeMillis() + 60_000))
+        }
+        assertTrue(unsentTitles().isEmpty())
+    }
+
+    @Test fun aStorageFailureDuringAScheduledSendAlerts() {
+        val radio = FakeRadio()
+        SmsOutbox(app).use { store ->
+            val draft = store.newDraft("5550101", "Later", 7)
+            assertTrue(store.schedule(draft, 500L))
+            store.writableDatabase.execSQL("DROP TABLE segment")
+            store.writableDatabase.execSQL("CREATE TABLE segment (attempt TEXT, sent INTEGER, delivered INTEGER)")
+            assertThrows(RuntimeException::class.java) { sendScheduled(store, radio, draft.id, 500L, 900L) }
+        }
+        assertEquals(listOf(SendStatus.UNCONFIRMED), radio.notSent)
+    }
+
     @Test fun aStorageFailureAfterTheTapAlertsThatTheStatusIsUnknown() {
         sendAndLeave { SmsOutbox(app).use { it.writableDatabase.execSQL("DROP TABLE attempt") } }
         assertEquals(listOf(SendStatus.UNCONFIRMED.label), unsentTitles())

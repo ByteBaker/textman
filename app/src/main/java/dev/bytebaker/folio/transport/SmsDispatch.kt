@@ -209,7 +209,7 @@ internal fun reconcileOutbound(context: Context) {
 
 internal fun notifyUnsent(context: Context, entry: ComposeEntry) {
     if (NotificationPrivacy(context).silent) return
-    notifyComposer(context, entry.id,
+    notifyComposer(context, entry.noticeId,
         NotificationChannel("unsent_sms", "Unsent messages", NotificationManager.IMPORTANCE_DEFAULT),
         if (entry.status == SendStatus.DRAFT) "Message not sent" else entry.status.label, "Tap to review the message", Notification.VISIBILITY_PUBLIC)
 }
@@ -233,7 +233,9 @@ class SmsStatusReceiver : BroadcastReceiver() {
                     else if (store.recordSent(id, part, result)) store.read(id)?.let { entry ->
                         when (entry.status) {
                             SendStatus.FAILED, SendStatus.INCOMPLETE -> notifyUnsent(context, entry)
-                            SendStatus.SENT, SendStatus.DELIVERED -> cancelComposerNotice(context, id)
+                            SendStatus.SENT, SendStatus.DELIVERED ->
+                                if (store.batch(entry.noticeId).all { it.status == SendStatus.SENT || it.status == SendStatus.DELIVERED })
+                                    cancelComposerNotice(context, entry.noticeId)
                             else -> Unit
                         }
                     }

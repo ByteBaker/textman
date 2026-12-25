@@ -21,7 +21,10 @@ internal enum class SendStatus(val label: String) {
 
 internal data class ComposeEntry(val id: String, val recipient: String, val body: String, val sim: Int,
     val parts: Int, val providerId: Long?, val status: SendStatus, val started: Long = 0, val due: Long = 0,
-    val reportsRequested: Boolean = false)
+    val reportsRequested: Boolean = false, val batch: String? = null) {
+    /** A group send shares one alert, which opens the whole group. */
+    val noticeId: String get() = batch ?: id
+}
 
 /** A tap claims a draft once. Missing modem acknowledgements never arm it for automatic retry. */
 internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBOX_DATABASE, null, 4), Closeable {
@@ -182,7 +185,7 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
 
     private fun attemptRows(table: String, filter: String, args: Array<String>? = null): Cursor =
         readableDatabase.rawQuery("""SELECT a.id,a.recipient,a.body,a.sim,a.parts,a.provider_id,a.local_failure,
-                COUNT(s.sent),COALESCE(SUM(s.sent=${Activity.RESULT_OK}),0),COALESCE(SUM(s.delivered),0),a.started,a.scheduled_at,a.reports_requested
+                COUNT(s.sent),COALESCE(SUM(s.sent=${Activity.RESULT_OK}),0),COALESCE(SUM(s.delivered),0),a.started,a.scheduled_at,a.reports_requested,a.batch_id
             FROM $table a LEFT JOIN segment s ON s.attempt=a.id $filter""", args)
 
     private fun Cursor.entry(): ComposeEntry {
@@ -202,7 +205,7 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
             else -> SendStatus.SENT
         }
         return ComposeEntry(getString(0), getString(1), getString(2), getInt(3), parts,
-            if (isNull(5)) null else getLong(5), status, getLong(10), due, reportsRequested)
+            if (isNull(5)) null else getLong(5), status, getLong(10), due, reportsRequested, getString(13))
     }
 
     fun drafts(): List<ComposeEntry> = unsent("", null)
@@ -212,6 +215,6 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
 
     private fun unsent(filter: String, args: Array<String>?): List<ComposeEntry> =
         readableDatabase.rawQuery("""SELECT id,recipient,body,sim,parts,provider_id,local_failure,
-            0,0,0,started,scheduled_at,reports_requested FROM attempt WHERE parts=0 AND body<>'' $filter ORDER BY rowid DESC""", args)
+            0,0,0,started,scheduled_at,reports_requested,batch_id FROM attempt WHERE parts=0 AND body<>'' $filter ORDER BY rowid DESC""", args)
             .use { rows -> buildList { while (rows.moveToNext()) add(rows.entry()) } }
 }

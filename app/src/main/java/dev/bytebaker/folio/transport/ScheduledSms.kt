@@ -47,7 +47,7 @@ internal fun scheduleSms(context: Context, store: SmsOutbox, entry: ComposeEntry
         !DeviceRadio(context).available(entry.sim)) return false
     // Before the durable commit, a stray alarm has no authorization. After commit it is already armed.
     arm(context, entry.id, due)
-    return store.schedule(entry, due)
+    return store.schedule(entry, due).also { if (it) cancelComposerNotice(context, entry.id) }
 }
 
 internal fun cancelScheduledSms(context: Context, store: SmsOutbox, entry: ComposeEntry) {
@@ -59,8 +59,13 @@ internal fun cancelScheduledSms(context: Context, store: SmsOutbox, entry: Compo
 internal fun sendScheduled(store: SmsOutbox, radio: OutboundRadio, id: String, due: Long, now: Long) {
     val entry = store.read(id) ?: return
     if (due <= 0 || entry.due != due || due > now || entry.status != SendStatus.SCHEDULED) return
-    if ((due < now - SCHEDULE_GRACE_MS || sendOnce(store, radio, entry, due) != null) && store.unschedule(id, due, blocked = true))
-        store.read(id)?.let(radio::notSent)
+    try {
+        if ((due < now - SCHEDULE_GRACE_MS || sendOnce(store, radio, entry, due) != null) && store.unschedule(id, due, blocked = true))
+            store.read(id)?.let(radio::notSent)
+    } catch (failure: RuntimeException) {
+        radio.notSent(entry.copy(status = SendStatus.UNCONFIRMED))
+        throw failure
+    }
 }
 
 class ScheduledSmsReceiver : BroadcastReceiver() {

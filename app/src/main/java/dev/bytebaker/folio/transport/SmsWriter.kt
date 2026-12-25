@@ -87,6 +87,8 @@ internal class SmsWriter(private val app: Context, private val replyTo: String? 
 
     fun newDraft(address: String, body: String, sim: Int) {
         flush()
+        // Starting again is the review that the alert asked for.
+        entry?.let { cancelComposerNotice(app, it.noticeId) }
         runWork {
             val draft = store.newDraft(address, body, sim)
             post { recipients = emptyList(); entry = draft; problem = null; refreshStatus() }
