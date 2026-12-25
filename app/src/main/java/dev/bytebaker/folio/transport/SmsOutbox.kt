@@ -21,13 +21,17 @@ internal enum class SendStatus(val label: String) {
 
 internal data class ComposeEntry(val id: String, val recipient: String, val body: String, val sim: Int,
     val parts: Int, val providerId: Long?, val status: SendStatus, val started: Long = 0, val due: Long = 0,
-    val reportsRequested: Boolean = false, val batch: String? = null) {
+    val reportsRequested: Boolean = false, val batch: String? = null,
+    val lost: Boolean = false) {
     /** A group send shares one alert, which opens the whole group. */
     val noticeId: String get() = batch ?: id
 }
 
+/** Why an outgoing row in the message store does not count as sent. */
+internal data class UnsentSms(val label: String, val noticeId: String? = null)
+
 /** A tap claims a draft once. Missing modem acknowledgements never arm it for automatic retry. */
-internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBOX_DATABASE, null, 4), Closeable {
+internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBOX_DATABASE, null, 5), Closeable {
     val country by lazy { app.dialCountry() }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -35,7 +39,7 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
             sim INTEGER NOT NULL DEFAULT -1, parts INTEGER NOT NULL DEFAULT 0, provider_id INTEGER,
             local_failure INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0,
             needs_mirror INTEGER NOT NULL DEFAULT 0, scheduled_at INTEGER NOT NULL DEFAULT 0,
-            reports_requested INTEGER NOT NULL DEFAULT 0, batch_id TEXT)""")
+            reports_requested INTEGER NOT NULL DEFAULT 0, batch_id TEXT, lost INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("CREATE INDEX batch_members ON attempt(batch_id) WHERE batch_id IS NOT NULL")
         db.execSQL("""CREATE TABLE segment(attempt TEXT NOT NULL, part INTEGER NOT NULL, sent INTEGER,
             delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(attempt, part))""")
@@ -51,6 +55,11 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE attempt ADD COLUMN batch_id TEXT")
             db.execSQL("CREATE INDEX batch_members ON attempt(batch_id) WHERE batch_id IS NOT NULL")
+        }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE attempt ADD COLUMN lost INTEGER NOT NULL DEFAULT 0")
+            // Do not alert now for sends that an earlier version left without a result.
+            db.execSQL("UPDATE attempt SET lost=1 WHERE parts>0")
         }
     }
 
@@ -138,6 +147,32 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
             "id=?", arrayOf(id))
     }
 
+    /** Android did not confirm that it accepted this text. A late result can still replace this state. */
+    fun lost(id: String) {
+        writableDatabase.update("attempt", ContentValues().apply { put("lost", 1); put("needs_mirror", 1) }, "id=?", arrayOf(id))
+    }
+
+    /** A restart drops pending results. Returns each send that started earlier and is still without one, only once. */
+    fun loseBefore(cutoff: Long): List<String> {
+        val ids = readableDatabase.rawQuery("""SELECT id FROM attempt WHERE parts>0 AND lost=0 AND local_failure=0 AND started<?
+            AND EXISTS (SELECT 1 FROM segment WHERE attempt=id AND sent IS NULL)""", arrayOf(cutoff.toString()))
+            .use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }
+        ids.forEach(::lost)
+        return ids
+    }
+
+    /** Matches the row time as well, because the message store can reuse an ID. */
+    fun unsentRow(row: Long, time: Long): UnsentSms? =
+        attemptRows("attempt", "WHERE a.provider_id=? AND a.started=? GROUP BY a.id", arrayOf(row.toString(), time.toString()))
+            .use { if (it.moveToFirst()) it.entry() else null }
+            // One person's conversation does not review the alert for a whole group.
+            ?.let { entry -> UnsentSms(entry.status.label, entry.id.takeIf { entry.batch == null }) }
+
+    /** Scheduled texts that wait for a review, oldest first. */
+    fun held(): List<String> =
+        readableDatabase.rawQuery("SELECT id FROM attempt WHERE parts=0 AND local_failure<>0 AND body<>'' ORDER BY rowid", null)
+            .use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }
+
     /** Returns false when this part already had a result. */
     fun recordSent(id: String, part: Int, result: Int): Boolean =
         savePart(id, part, ContentValues().apply { put("sent", result) }, "sent IS NULL")
@@ -185,7 +220,7 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
 
     private fun attemptRows(table: String, filter: String, args: Array<String>? = null): Cursor =
         readableDatabase.rawQuery("""SELECT a.id,a.recipient,a.body,a.sim,a.parts,a.provider_id,a.local_failure,
-                COUNT(s.sent),COALESCE(SUM(s.sent=${Activity.RESULT_OK}),0),COALESCE(SUM(s.delivered),0),a.started,a.scheduled_at,a.reports_requested,a.batch_id
+                COUNT(s.sent),COALESCE(SUM(s.sent=${Activity.RESULT_OK}),0),COALESCE(SUM(s.delivered),0),a.started,a.scheduled_at,a.reports_requested,a.batch_id,a.lost
             FROM $table a LEFT JOIN segment s ON s.attempt=a.id $filter""", args)
 
     private fun Cursor.entry(): ComposeEntry {
@@ -205,7 +240,7 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
             else -> SendStatus.SENT
         }
         return ComposeEntry(getString(0), getString(1), getString(2), getInt(3), parts,
-            if (isNull(5)) null else getLong(5), status, getLong(10), due, reportsRequested, getString(13))
+            if (isNull(5)) null else getLong(5), status, getLong(10), due, reportsRequested, getString(13), getInt(14) != 0)
     }
 
     fun drafts(): List<ComposeEntry> = unsent("", null)
@@ -215,6 +250,6 @@ internal class SmsOutbox(private val app: Context) : SQLiteOpenHelper(app, OUTBO
 
     private fun unsent(filter: String, args: Array<String>?): List<ComposeEntry> =
         readableDatabase.rawQuery("""SELECT id,recipient,body,sim,parts,provider_id,local_failure,
-            0,0,0,started,scheduled_at,reports_requested,batch_id FROM attempt WHERE parts=0 AND body<>'' $filter ORDER BY rowid DESC""", args)
+            0,0,0,started,scheduled_at,reports_requested,batch_id,lost FROM attempt WHERE parts=0 AND body<>'' $filter ORDER BY rowid DESC""", args)
             .use { rows -> buildList { while (rows.moveToNext()) add(rows.entry()) } }
 }

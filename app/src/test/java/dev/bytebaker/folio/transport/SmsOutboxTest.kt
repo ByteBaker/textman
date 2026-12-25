@@ -603,6 +603,28 @@ class SmsOutboxTest {
         assertEquals(listOf(SendStatus.UNCONFIRMED), radio.notSent)
     }
 
+    @Test fun aSendWithoutAResultAfterARestartAlertsOnceAndALateResultWins() {
+        shadowOf(app as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val (old, recent) = SmsOutbox(app).use { store ->
+            List(2) { store.newDraft("5550101", "Hi $it", 7).also { draft -> sendOnce(store, FakeRadio().apply { parts = listOf("Hi") }, draft) } }
+                .also { store.writableDatabase.execSQL("UPDATE attempt SET started=started-? WHERE id=?",
+                    arrayOf<Any>(2 * SCHEDULE_GRACE_MS, it.first().id)) }
+        }
+        // Robolectric starts with a small uptime, so only the first send is older than the limit.
+        android.os.SystemClock.setCurrentTimeMillis(System.currentTimeMillis())
+        restoreScheduledSms(app)
+        assertEquals(listOf(SendStatus.UNCONFIRMED.label), unsentTitles())
+        SmsOutbox(app).use { store ->
+            assertTrue(checkNotNull(store.read(old.id)).lost)
+            assertEquals(1, listOf(old, recent).count { checkNotNull(store.read(it.id)).lost })
+        }
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+        restoreScheduledSms(app)
+        assertTrue("The next start must not alert again", unsentTitles().isEmpty())
+        deliver(SmsStatusReceiver(), "folio-sms://sent/${old.id}/0")
+        SmsOutbox(app).use { assertEquals(SendStatus.SENT, it.read(old.id)?.status) }
+    }
+
     @Test fun aStorageFailureAfterTheTapAlertsThatTheStatusIsUnknown() {
         sendAndLeave { SmsOutbox(app).use { it.writableDatabase.execSQL("DROP TABLE attempt") } }
         assertEquals(listOf(SendStatus.UNCONFIRMED.label), unsentTitles())

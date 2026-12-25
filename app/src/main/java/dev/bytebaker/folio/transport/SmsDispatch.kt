@@ -162,7 +162,10 @@ private fun submitClaimed(store: SmsOutbox, radio: OutboundRadio, message: Compo
         return false
     }
     // A binder failure after crossing the dispatch boundary can have an unknown result.
-    return try { radio.submit(message, parts); true } catch (_: RuntimeException) { false }
+    return try { radio.submit(message, parts); true } catch (_: RuntimeException) {
+        store.lost(message.id)
+        false
+    }
 }
 
 internal fun mirrorSubmission(context: Context, store: SmsOutbox, id: String) {
@@ -178,6 +181,8 @@ internal fun mirrorResult(context: Context, store: SmsOutbox, id: String) {
     val type = when (entry.status) {
         SendStatus.FAILED, SendStatus.INCOMPLETE -> Sms.MESSAGE_TYPE_FAILED
         SendStatus.SENT, SendStatus.DELIVERED -> Sms.MESSAGE_TYPE_SENT
+        // Without this, the text would stay in the hidden outbox.
+        SendStatus.UNCONFIRMED -> if (entry.lost) Sms.MESSAGE_TYPE_FAILED else return
         else -> return
     }
     val values = ContentValues().apply {

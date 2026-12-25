@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
@@ -38,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected as semanticsSelected
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -193,6 +195,13 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
                                     Toast.makeText(context, "No app available to share this message", Toast.LENGTH_SHORT).show()
                                 }
                             }) { Icon(Icons.Default.Share, "Share SMS") }
+                            if (sms.id in model.unsent && MessagingActions.canReply(sms.address)) {
+                                IconButton(onClick = {
+                                    actionId = null
+                                    if (!MessagingActions.compose(context, sms.address, sms.body))
+                                        Toast.makeText(context, "Couldn’t open the message editor", Toast.LENGTH_SHORT).show()
+                                }) { Icon(Icons.Default.Refresh, "Edit and send again") }
+                            }
                             if (model.source == InboxSource.PHONE) {
                                 IconButton(onClick = {
                                     actionId = null
@@ -253,7 +262,11 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
                                     if (sms.starred) Icon(Icons.Filled.Star, "Starred message", Modifier.size(14.dp))
                                     Text(DateUtils.formatDateTime(context, sms.time, DateUtils.FORMAT_SHOW_TIME),
                                         Modifier.padding(top = 2.dp), fontSize = 12.sp, color = bubble.timestamp)
-                                    if (sms.outgoing && model.source == InboxSource.PHONE) SmsReceiptLabel(sms.id)
+                                    if (sms.outgoing && model.source == InboxSource.PHONE) model.unsent[sms.id].let {
+                                        if (it == null) SmsReceiptLabel(sms.id)
+                                        else Text(it.label, Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }

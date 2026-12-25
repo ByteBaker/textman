@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import kotlinx.coroutines.flow.update
 
 // Recovery and alarm delivery apply the same maximum lateness, including after Doze or reboot.
@@ -21,22 +22,30 @@ private fun arm(context: Context, id: String, due: Long) {
     context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, scheduledAlarm(context, id, due))
 }
 
-private fun restoreStoredAlarms(app: Context) {
+private fun restoreStoredSends(app: Context) {
     if (!app.getDatabasePath(OUTBOX_DATABASE).isFile) return
     SmsOutbox(app).use { store ->
-        val earliest = System.currentTimeMillis() - SCHEDULE_GRACE_MS
+        val now = System.currentTimeMillis()
+        val earliest = now - SCHEDULE_GRACE_MS
         val late = store.blockSchedulesBefore(earliest)
         if (late.isNotEmpty()) statusRevision.update { it + 1 }
         store.eachScheduleFrom(earliest) { id, due -> arm(app, id, due) }
-        late.forEach { id -> store.read(id)?.let { notifyUnsent(app, it) } }
+        // No result can arrive for a send from before the restart. Without a restart, allow the same hour.
+        val lost = store.loseBefore(maxOf(now - SystemClock.elapsedRealtime(), earliest))
+        (late + lost).forEach { id -> store.read(id)?.let { notifyUnsent(app, it) } }
+        lost.forEach { mirrorResult(app, store, it) }
     }
 }
+
+internal fun heldSms(context: Context): List<String> = try {
+    if (!context.getDatabasePath(OUTBOX_DATABASE).isFile) emptyList() else SmsOutbox(context).use { it.held() }
+} catch (_: RuntimeException) { emptyList() }
 
 /** Called after the first interactive draw. Restores alarm identities without opening an empty outbox or submitting to the modem. */
 internal fun restoreScheduledSms(context: Context) {
     val app = context.applicationContext
     transportIo.execute {
-        try { restoreStoredAlarms(app) } catch (_: RuntimeException) {
+        try { restoreStoredSends(app) } catch (_: RuntimeException) {
             // Future authorizations remain stored for the next restore.
         }
     }
@@ -78,7 +87,7 @@ class ScheduledSmsReceiver : BroadcastReceiver() {
         val work = goAsync()
         transportIo.execute {
             try {
-                if (boot) restoreStoredAlarms(app)
+                if (boot) restoreStoredSends(app)
                 else SmsOutbox(app).use { store ->
                     val id = requireNotNull(uri).pathSegments[0]
                     val due = uri.pathSegments[1].toLongOrNull() ?: return@use

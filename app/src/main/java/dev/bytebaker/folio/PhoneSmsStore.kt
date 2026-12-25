@@ -15,7 +15,11 @@ import android.provider.BaseColumns
 import android.provider.Telephony.MmsSms
 import android.provider.Telephony.Sms
 import dev.bytebaker.folio.transport.PrivateMessageNotifications
+import dev.bytebaker.folio.transport.OUTBOX_DATABASE
 import dev.bytebaker.folio.transport.SmsArrival
+import dev.bytebaker.folio.transport.SmsOutbox
+import dev.bytebaker.folio.transport.SendStatus
+import dev.bytebaker.folio.transport.UnsentSms
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,7 +39,7 @@ internal class PhoneSmsStore(context: Context) {
         fun matches(other: Signature?) = header == other?.header && digest.contentEquals(other.digest)
     }
 
-    class Snapshot(val signature: Signature, val messages: List<PhoneSms>?)
+    class Snapshot(val signature: Signature, val messages: List<PhoneSms>?, val unsent: Map<Long, UnsentSms> = emptyMap())
     data class Header(val count: Int, val newestId: Long?)
 
     fun read(): List<PhoneSms> =
@@ -90,24 +94,34 @@ internal class PhoneSmsStore(context: Context) {
         cursor.moveToPosition(-1)
         val retain = previous == null || needRows || id != previous.newestId
         val digest = PhoneDigest()
-        val rows = scan(cursor, retain, cancellation, digest)
+        val failed = HashMap<Long, Long>()
+        val rows = scan(cursor, retain, cancellation, digest, failed)
         val signature = Signature(header, digest.finish())
-        if (retain || signature.matches(previous)) return@use Snapshot(signature, rows)
+        if (retain || signature.matches(previous)) return@use Snapshot(signature, rows, unsent(failed))
 
         // On a change, hash the rows actually sent to Rust. A provider may refill its cursor
         // window from newer data after a rewind.
         cancellation.throwIfCanceled()
         cursor.moveToPosition(-1)
         val changed = PhoneDigest()
-        val messages = scan(cursor, true, cancellation, changed)
-        Snapshot(Signature(header, changed.finish()), messages)
+        failed.clear()
+        val messages = scan(cursor, true, cancellation, changed, failed)
+        Snapshot(Signature(header, changed.finish()), messages, unsent(failed))
+    }
+
+    /** Another SMS app or Android itself can also store a failed text. */
+    private fun unsent(failed: Map<Long, Long>): Map<Long, UnsentSms> {
+        val unknown = UnsentSms(SendStatus.FAILED.label)
+        if (failed.isEmpty() || !app.getDatabasePath(OUTBOX_DATABASE).isFile) return failed.mapValues { unknown }
+        return SmsOutbox(app).use { store -> failed.mapValues { (id, time) -> store.unsentRow(id, time) ?: unknown } }
     }
 
     private fun query(order: String, cancellation: CancellationSignal?, cutoff: Long? = null, since: Long = 0): Cursor {
         val columns = arrayOf(BaseColumns._ID, Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.TYPE, Sms.READ)
         val inbox = Sms.MESSAGE_TYPE_INBOX.toString()
         val (selection, args) = if (cutoff == null) {
-            "${Sms.TYPE} IN (?, ?)" to arrayOf(inbox, Sms.MESSAGE_TYPE_SENT.toString())
+            "${Sms.TYPE} IN (?, ?, ?)" to
+                arrayOf(inbox, Sms.MESSAGE_TYPE_SENT.toString(), Sms.MESSAGE_TYPE_FAILED.toString())
         } else {
             "${Sms.TYPE} = ? AND ${Sms.DATE} <= ? AND ${Sms.DATE} >= ? AND ${Sms.LOCKED} = 0" to
                 arrayOf(inbox, cutoff.toString(), since.toString())
@@ -117,7 +131,8 @@ internal class PhoneSmsStore(context: Context) {
         }
     }
 
-    private fun scan(cursor: Cursor, retain: Boolean, cancellation: CancellationSignal?, digest: PhoneDigest?): List<PhoneSms>? {
+    private fun scan(cursor: Cursor, retain: Boolean, cancellation: CancellationSignal?, digest: PhoneDigest?,
+        failed: MutableMap<Long, Long>? = null): List<PhoneSms>? {
         val idColumn = cursor.getColumnIndexOrThrow(BaseColumns._ID)
         val addressColumn = cursor.getColumnIndexOrThrow(Sms.ADDRESS)
         val bodyColumn = cursor.getColumnIndexOrThrow(Sms.BODY)
@@ -135,9 +150,11 @@ internal class PhoneSmsStore(context: Context) {
             cursor.copyStringToBuffer(bodyColumn, body)
             val id = cursor.getLong(idColumn)
             val date = cursor.getLong(dateColumn)
-            val outgoing = cursor.getInt(typeColumn) == Sms.MESSAGE_TYPE_SENT
+            val type = cursor.getInt(typeColumn)
+            val outgoing = type != Sms.MESSAGE_TYPE_INBOX
+            if (type == Sms.MESSAGE_TYPE_FAILED) failed?.put(id, date)
             val unread = !outgoing && cursor.getInt(readColumn) == 0
-            digest?.add(id, date, outgoing, unread, address, body)
+            digest?.add(id, date, type, unread, address, body)
             if (rows == null) continue
             rows.add(PhoneSms(id, String(address.data, 0, address.sizeCopied), String(body.data, 0, body.sizeCopied),
                 date, outgoing, unread))
@@ -175,10 +192,10 @@ internal class PhoneSmsStore(context: Context) {
 
 /** Keep the identity and lock checks in the write, and ask Android to update the thread summary. */
 internal fun ContentResolver.deleteUnlockedSms(id: Long, address: String, body: String, time: Long, outgoing: Boolean): Int {
-    val type = if (outgoing) Sms.MESSAGE_TYPE_SENT else Sms.MESSAGE_TYPE_INBOX
-    val selection = "${BaseColumns._ID} = ? AND ${Sms.TYPE} = ? AND ${Sms.DATE} = ? AND " +
+    val types = if (outgoing) "${Sms.MESSAGE_TYPE_SENT}, ${Sms.MESSAGE_TYPE_FAILED}" else "${Sms.MESSAGE_TYPE_INBOX}"
+    val selection = "${BaseColumns._ID} = ? AND ${Sms.TYPE} IN ($types) AND ${Sms.DATE} = ? AND " +
         "${Sms.ADDRESS} = ? AND ${Sms.BODY} = ? AND ${Sms.LOCKED} = 0"
-    val args = arrayOf(id.toString(), type.toString(), time.toString(), address, body)
+    val args = arrayOf(id.toString(), time.toString(), address, body)
     val thread = checkNotNull(query(Sms.CONTENT_URI, arrayOf(Sms.THREAD_ID), selection, args, null)) {
         "SMS storage is unavailable"
     }.use { if (it.moveToFirst()) it.getLong(0) else return 0 }
@@ -191,9 +208,9 @@ private class PhoneDigest {
     private val sha = MessageDigest.getInstance("SHA-256")
     private val bytes = ByteBuffer.allocate(8192)
 
-    fun add(id: Long, time: Long, outgoing: Boolean, unread: Boolean, address: CharArrayBuffer, body: CharArrayBuffer) {
+    fun add(id: Long, time: Long, type: Int, unread: Boolean, address: CharArrayBuffer, body: CharArrayBuffer) {
         if (bytes.remaining() < 18) flush()
-        bytes.putLong(id).putLong(time).put(if (outgoing) 1 else 0).put(if (unread) 1 else 0)
+        bytes.putLong(id).putLong(time).put(if (type == Sms.MESSAGE_TYPE_INBOX) 0 else if (type == Sms.MESSAGE_TYPE_SENT) 1 else 2).put(if (unread) 1 else 0)
         text(address)
         text(body)
     }

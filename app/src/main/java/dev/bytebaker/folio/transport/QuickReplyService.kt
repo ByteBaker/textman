@@ -37,6 +37,9 @@ internal fun notifyCallDraft(context: Context, id: String) = notifyComposer(cont
     "SMS draft saved", context.getString(R.string.draft_saved_action, context.getString(R.string.app_name)),
     Notification.VISIBILITY_SECRET)
 
+internal fun composerIntent(context: Context, id: String): Intent = Intent(context, SmsComposeActivity::class.java)
+    .setData(Uri.Builder().scheme("folio-draft").authority(id).build()).putExtra(EXTRA_DRAFT_ID, id)
+
 /** Opens one stored attempt in the composer. Keep message text and recipients out of the notice. */
 internal fun notifyComposer(context: Context, id: String, channel: NotificationChannel, title: String, text: String, visibility: Int) {
     if (Build.VERSION.SDK_INT >= 33 &&
@@ -44,13 +47,11 @@ internal fun notifyComposer(context: Context, id: String, channel: NotificationC
     val manager = context.getSystemService(NotificationManager::class.java)
     if (!manager.areNotificationsEnabled()) return
     manager.createNotificationChannel(channel)
-    val open = Intent(context, SmsComposeActivity::class.java)
-        .setData(Uri.Builder().scheme("folio-draft").authority(id).build()).putExtra(EXTRA_DRAFT_ID, id)
     val notification = textManNotification(context, channel.id)
         .setContentTitle(title)
         .setContentText(text)
         .setVisibility(visibility).setAutoCancel(true).setOnlyAlertOnce(true)
-        .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)).build()
+        .setContentIntent(PendingIntent.getActivity(context, 0, composerIntent(context, id), PendingIntent.FLAG_IMMUTABLE)).build()
     manager.notify(id, COMPOSER_NOTICE, notification)
 }
 

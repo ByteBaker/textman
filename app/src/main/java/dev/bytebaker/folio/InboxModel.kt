@@ -16,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.bytebaker.folio.transport.UnsentSms
+import dev.bytebaker.folio.transport.cancelComposerNotice
 import dev.bytebaker.folio.transport.PrivateMessageNotifications
 import dev.bytebaker.folio.transport.SmsArrival
 import dev.bytebaker.folio.transport.notificationKey
@@ -339,6 +341,10 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
         return cached
     }
 
+    /** Outgoing texts in the message store that Android did not send. */
+    internal var unsent by mutableStateOf(emptyMap<Long, UnsentSms>())
+        private set
+
     private suspend fun refreshPhone(
         first: Deferred<PhoneSmsStore.Snapshot>?, header: Deferred<PhoneSmsStore.Header>, numberGrouping: PhoneNumberGrouping,
     ) {
@@ -367,6 +373,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
             }
             if (source != InboxSource.PHONE || previous !== inbox || !accessAvailable()) return
             phoneSignature = snapshot.signature
+            unsent = snapshot.unsent
             if (selectNotified(notice, notified) || selectConfirmed(sent, confirmed)) {
                 openAddress?.let(::show)
             } else if (rowsPending && conversation == null && lookup?.isActive != true) {
@@ -419,6 +426,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
                     val page = refreshedPage.takeIf {
                         contacts.isEmpty() || searchContacts && app.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
                     }
+                    unsent = snapshot.unsent
                     replaceInbox(data, prepared.takeIf { address == null }, snapshot.signature, page)
                     phoneGrouping = grouping
                     if (cached?.rows == null) syncIndex(data, messages)
@@ -909,6 +917,7 @@ class InboxModel(private val app: Application) : AndroidViewModel(app) {
             if (result == null) back() else {
                 saveChanges()
                 if (source == InboxSource.PHONE) viewModelScope.launch(Dispatchers.IO) {
+                    result.messages.forEach { sms -> unsent[sms.id]?.noticeId?.let { cancelComposerNotice(app, it) } }
                     val activeIds = PrivateMessageNotifications.activeMessageIds(app)
                     for (sms in result.messages) {
                         if (sms.outgoing || sms.id !in activeIds) continue
