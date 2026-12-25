@@ -587,6 +587,15 @@ class SmsBackupTest {
             reopen()
             visible("Automatic backup failed on")
             ui.onNodeWithText("SMS access is off", substring = true).assertDoesNotExist()
+
+            // An error from before the user turned backup off must not return with a new schedule.
+            ui.onNodeWithText("Off").performScrollTo().performClick()
+            ui.onNodeWithText("Weekly").performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithText("Off").fetchSemanticsNodes(); BackupSchedule(app).cadence == BackupCadence.WEEKLY &&
+                SmsBackup(app).automaticFailure == 0L }
+            ui.onNodeWithText("Automatic backup failed on", substring = true).assertDoesNotExist()
+            assertThrows(IllegalStateException::class.java) { runBlocking { SmsBackup(app).createScheduled() } }
+            visible("Automatic backup failed on")
             unreadable = false
 
             fun save() {

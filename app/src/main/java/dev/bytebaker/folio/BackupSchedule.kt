@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 internal enum class BackupCadence(val days: Long, val label: String) {
@@ -40,7 +41,12 @@ internal class BackupSchedule(private val app: Context) {
         val previous = cadence
         if (value != BackupCadence.OFF && !schedule(value)) return@synchronized false
         val saved = prefs.savePolicy(previous, value) { putLong("every_days", it.days) }
-        if (saved && value == BackupCadence.OFF) scheduler.cancel(JOB_ID)
+        if (saved && value == BackupCadence.OFF) {
+            scheduler.cancel(JOB_ID)
+            // A later schedule starts without the error from this one.
+            prefs.edit().remove("failed_at").apply()
+            backupRevision.update { it + 1L }
+        }
         if (!saved) {
             if (previous == BackupCadence.OFF) scheduler.cancel(JOB_ID) else schedule(previous)
         }

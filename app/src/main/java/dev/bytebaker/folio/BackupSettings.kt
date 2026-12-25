@@ -140,7 +140,7 @@ private fun BackupOptions(store: SmsBackup, schedule: BackupSchedule, hasHistory
     val problem = when {
         cadence == BackupCadence.OFF -> null
         !canRead -> "Automatic backup can’t run while SMS access is off. Allow it from the inbox."
-        failedAt > 0L -> "Automatic backup failed on ${timestamp(failedAt)}. Check free storage."
+        failedAt > 0L -> "Automatic backup failed on ${timestamp(failedAt)}. Low storage can cause this. Try Back up now."
         else -> null
     }
     if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
