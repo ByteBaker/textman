@@ -311,7 +311,9 @@ class SmsComposerTest {
                 assertTrue(store.recent().isEmpty())
             }
             ui.onNodeWithText("Cancel scheduled SMS").performClick()
-            ui.waitUntil(10_000) { ui.onAllNodesWithText("Synthetic scheduled text").fetchSemanticsNodes().isNotEmpty() }
+            // The text is also visible while it is scheduled. Only the editable draft has a Send button.
+            ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription("Send SMS").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Synthetic scheduled text").assertIsDisplayed()
             SmsOutbox(app).use { store -> assertTrue(store.scheduled().isEmpty()) }
         }
     }
