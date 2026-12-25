@@ -50,6 +50,9 @@ private val notXml = Regex("""[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\x{10000}-\x{10FFF
 /** Backup and restore must both compare the text that the file can hold. */
 private fun String.xmlText() = replace(notXml, "\uFFFD")
 
+// The last millisecond of the year 9999, which is also the limit when reading a backup.
+private fun Long.backupTime() = coerceIn(0L, 253_402_300_799_999L)
+
 private class NoMessages : IllegalArgumentException()
 
 private fun ByteArray.encoded() = Base64.encodeToString(this, Base64.NO_WRAP)
@@ -208,7 +211,7 @@ internal class SmsBackup(context: Context) {
                 val address = it.getString(2)
                 if (address.isNullOrBlank() || it.isNull(3)) continue
                 val flags = (if (it.getInt(4) == 0) 0 else 1) or (if (it.getInt(5) == 0) 0 else 2)
-                visit(TextMessage(it.getInt(0), it.getLong(1), it.getLong(6), address.xmlText(), it.getString(3).xmlText(), flags))
+                visit(TextMessage(it.getInt(0), it.getLong(1).backupTime(), it.getLong(6).backupTime(), address.xmlText(), it.getString(3).xmlText(), flags))
             }
         }
         check(canRead())

@@ -527,6 +527,27 @@ class SmsBackupTest {
         }
     }
 
+    @Test fun oneUnusualTextCannotStopTheBackupOfAllOthers() = runBlocking {
+        val app = ui.activity.application
+        shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        val long = "Long text ☕ ".repeat(20_000)
+        SyntheticSmsProvider(writable = true).use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            provider.add(1, "Home", "Normal", 100, Sms.MESSAGE_TYPE_INBOX, 1)
+            provider.add(2, "Home", long, 200, Sms.MESSAGE_TYPE_INBOX, 1)
+            provider.add(3, "Home", "Before 1970", -5, Sms.MESSAGE_TYPE_INBOX, 1, sent = -7)
+            provider.add(4, "Home", "Far future", Long.MAX_VALUE, Sms.MESSAGE_TYPE_INBOX, 1)
+            provider.add(5, "N".repeat(300), "Long sender", 300, Sms.MESSAGE_TYPE_INBOX, 1)
+            val store = SmsBackup(app)
+            assertEquals(5, store.create().count)
+            store.preview().use { assertEquals("Restore must recognise all of them", 0, it.missing) }
+            provider.delete(Sms.CONTENT_URI, "_id = 2", null)
+            store.preview().use { assertEquals(RestoreResult(1, 4, 0), store.restore(it)) }
+            assertTrue(PhoneSmsStore(app).read().any { it.body == long })
+        }
+    }
+
     @Test fun losingAccessDuringAnAutomaticBackupIsNotAStorageFailure() = runBlocking {
         val app = ui.activity.application
         shadowOf(app).grantPermissions(Manifest.permission.READ_SMS)
