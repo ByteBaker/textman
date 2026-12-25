@@ -66,7 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.bytebaker.folio.transport.UnsentSms
 import dev.bytebaker.folio.transport.composerIntent
-import dev.bytebaker.folio.transport.heldSms
+import dev.bytebaker.folio.transport.SmsOutbox
+import dev.bytebaker.folio.transport.readOutbox
 import dev.bytebaker.folio.transport.statusRevision
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -464,7 +465,7 @@ private fun HeldSmsBanner() {
     val revision by statusRevision.collectAsState()
     var resumed by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
-    val held by produceState(emptyList<String>(), revision, resumed) { value = withContext(Dispatchers.IO) { heldSms(context) } }
+    val held by produceState(emptyList<String>(), revision, resumed) { value = withContext(Dispatchers.IO) { readOutbox(context, emptyList(), SmsOutbox::held) } }
     val first = held.firstOrNull() ?: return
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {

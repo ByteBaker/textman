@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import java.util.concurrent.Callable
 import kotlinx.coroutines.flow.update
 
 // Recovery and alarm delivery apply the same maximum lateness, including after Doze or reboot.
@@ -37,9 +38,12 @@ private fun restoreStoredSends(app: Context) {
     }
 }
 
-internal fun heldSms(context: Context): List<String> = try {
-    if (!context.getDatabasePath(OUTBOX_DATABASE).isFile) emptyList() else SmsOutbox(context).use { it.held() }
-} catch (_: RuntimeException) { emptyList() }
+/** Waits for the send queue, so that a second connection never upgrades the database at the same time. */
+internal fun <T> readOutbox(context: Context, none: T, read: (SmsOutbox) -> T): T {
+    val app = context.applicationContext
+    if (!app.getDatabasePath(OUTBOX_DATABASE).isFile) return none
+    return transportIo.submit(Callable { try { SmsOutbox(app).use(read) } catch (_: RuntimeException) { none } }).get()
+}
 
 /** Called after the first interactive draw. Restores alarm identities without opening an empty outbox or submitting to the modem. */
 internal fun restoreScheduledSms(context: Context) {

@@ -201,8 +201,7 @@ fun ColumnScope.ThreadScreen(model: InboxModel, thread: Conversation) {
                                     if (!MessagingActions.compose(context, sms.address, sms.body))
                                         Toast.makeText(context, "Couldn’t open the message editor", Toast.LENGTH_SHORT).show()
                                 }) { Icon(Icons.Default.Refresh, "Edit and send again") }
-                            }
-                            if (model.source == InboxSource.PHONE) {
+                            } else if (model.source == InboxSource.PHONE) {
                                 IconButton(onClick = {
                                     actionId = null
                                     if (!MessagingActions.compose(context, body = sms.body))

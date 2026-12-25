@@ -15,11 +15,10 @@ import android.provider.BaseColumns
 import android.provider.Telephony.MmsSms
 import android.provider.Telephony.Sms
 import dev.bytebaker.folio.transport.PrivateMessageNotifications
-import dev.bytebaker.folio.transport.OUTBOX_DATABASE
 import dev.bytebaker.folio.transport.SmsArrival
-import dev.bytebaker.folio.transport.SmsOutbox
 import dev.bytebaker.folio.transport.SendStatus
 import dev.bytebaker.folio.transport.UnsentSms
+import dev.bytebaker.folio.transport.readOutbox
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -111,9 +110,11 @@ internal class PhoneSmsStore(context: Context) {
 
     /** Another SMS app or Android itself can also store a failed text. */
     private fun unsent(failed: Map<Long, Long>): Map<Long, UnsentSms> {
-        val unknown = UnsentSms(SendStatus.FAILED.label)
-        if (failed.isEmpty() || !app.getDatabasePath(OUTBOX_DATABASE).isFile) return failed.mapValues { unknown }
-        return SmsOutbox(app).use { store -> failed.mapValues { (id, time) -> store.unsentRow(id, time) ?: unknown } }
+        if (failed.isEmpty()) return emptyMap()
+        val other = UnsentSms(SendStatus.FAILED.label)
+        return readOutbox(app, failed.mapValues { other }) { outbox ->
+            failed.mapValues { (id, time) -> outbox.unsentRow(id, time) ?: other }
+        }
     }
 
     private fun query(order: String, cancellation: CancellationSignal?, cutoff: Long? = null, since: Long = 0): Cursor {

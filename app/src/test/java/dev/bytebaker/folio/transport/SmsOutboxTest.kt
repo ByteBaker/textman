@@ -141,9 +141,12 @@ class SmsOutboxTest {
                 provider_id INTEGER, local_failure INTEGER DEFAULT 0, started INTEGER DEFAULT 0, needs_mirror INTEGER DEFAULT 0)""")
             db.execSQL("CREATE TABLE segment(attempt TEXT, part INTEGER, sent INTEGER, delivered INTEGER)")
             db.execSQL("INSERT INTO attempt(id,recipient,body,sim,parts) VALUES('old','5550101','Saved draft',7,0)")
+            db.execSQL("INSERT INTO attempt(id,recipient,body,sim,parts,started) VALUES('no-result','5550101','Sent long ago',7,1,5)")
+            db.execSQL("INSERT INTO segment(attempt,part) VALUES('no-result',0)")
             db.version = 1
         }
         SmsOutbox(app).use { store ->
+            assertTrue("An update must not alert for old sends", store.loseBefore(Long.MAX_VALUE).isEmpty())
             val entry = checkNotNull(store.read("old"))
             assertEquals("Saved draft", entry.body)
             assertEquals(7, entry.sim)
