@@ -7,6 +7,7 @@ mod bill;
 pub enum TransactionKind {
     Debit,
     Credit,
+    Transfer { method: Option<String> },
     Refund,
     Payment,
     Failed,
@@ -67,8 +68,30 @@ static MOVEMENT: LazyLock<RegexSet> = LazyLock::new(|| {
         r"(?i)\b(?:refunded|reversed)\b",
         r"(?i)\b(?:payment|txn|transaction)\b.{0,48}\b(?:failed|declined|unsuccessful)\b",
         r"(?i)\bpayment\b.{0,48}\b(?:successful|received|confirmed|completed)\b",
-        r"(?ix)\b(?:(?:will|would|may|shall|to)\s+(?:not\s+)?be|not(?:\s+been)?|never)\s+(?:debited|credited|withdrawn|deducted|deposited|refunded|reversed)\b",
+        r"(?ix)\b(?:(?:will|would|may|shall|should|could|can|cannot|to)\s+(?:not\s+)?be|not(?:\s+yet)?(?:\s+been)?|never)\s+(?:debited|credited|withdrawn|deducted|deposited|refunded|reversed)\b",
     ])
+    .unwrap()
+});
+
+// A credit to the beneficiary confirms an outgoing transfer. The payment
+// method alone says nothing about which account received the money.
+static BENEFICIARY_CREDIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)\b(?:
+          credited\s+(?:to|into|in)\s+(?:(?:the|your)\s+)?beneficiary
+          |beneficiary(?:['’]s)?\s+(?:a/?c|acct|account)\s+(?:(?:has\s+been|was|is)\s+)?(?:successfully\s+)?credited
+        )\b",
+    ).unwrap()
+});
+static TRANSFER_METHOD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:NEFT|IMPS|RTGS|UPI)\b").unwrap());
+static UNCERTAIN_TRANSFER: LazyLock<Regex> = LazyLock::new(|| {
+    // A conditional before the credit is not a receipt. Ignore later fraud
+    // warnings such as "If not you, call ...".
+    Regex::new(
+        r"(?ixs)\b(?:failed|declined|unsuccessful|pending|returned|cancelled
+        |(?:if|once|when|until|unless|whether|not|yet)\b.{0,96}\bcredited)\b",
+    )
     .unwrap()
 });
 
@@ -79,10 +102,21 @@ fn transaction_kind(body: &str) -> Option<TransactionKind> {
     let refund = events.matched(2);
     let failed = events.matched(3);
     let paid = events.matched(4);
-    if events.matched(5)
-        || debit && (credit || refund)
-        || failed && (debit || credit || refund || paid)
-    {
+    if events.matched(5) || failed && (debit || credit || refund || paid) {
+        return None;
+    }
+    if credit && BENEFICIARY_CREDIT.is_match(body) {
+        if refund || UNCERTAIN_TRANSFER.is_match(body) {
+            return None;
+        }
+        let mut methods = TRANSFER_METHOD.find_iter(body).map(|m| m.as_str());
+        let method = methods
+            .next()
+            .filter(|first| methods.all(|other| other.eq_ignore_ascii_case(first)))
+            .map(str::to_ascii_uppercase);
+        return Some(TransactionKind::Transfer { method });
+    }
+    if debit && (credit || refund) {
         return None;
     }
     if failed {
@@ -137,11 +171,16 @@ pub(super) fn transaction_preview(body: &str) -> Option<TransactionPreview> {
         }
     }
     let amount = amount?;
+    // A masked number on the receipt can belong to the beneficiary.
+    let account_ending = match kind {
+        TransactionKind::Transfer { .. } => None,
+        _ => account_ending(body),
+    };
     Some(TransactionPreview {
         kind,
         amount,
         balance,
-        account_ending: account_ending(body),
+        account_ending,
         due_date: None,
         minimum_due: None,
     })
@@ -253,6 +292,39 @@ mod tests {
     }
 
     #[test]
+    fn beneficiary_receipts_confirm_transfers_not_deposits() {
+        for (body, method) in [
+            (
+                "NEFT of Rs 500 on 3-May credited to Beneficiary AC NO. XX4321. If not you, call us.",
+                Some("NEFT"),
+            ),
+            (
+                "Rs 500 debited from your account and credited to the beneficiary via imps.",
+                Some("IMPS"),
+            ),
+            (
+                "Beneficiary's account has been credited with INR 500.",
+                None,
+            ),
+            ("₹500 credited to beneficiary A/c XX4321.", None),
+            ("₹500 credited to beneficiary via RTGS/NEFT.", None),
+        ] {
+            let preview = transaction_preview(body).unwrap();
+            assert_eq!(
+                preview.kind,
+                TransactionKind::Transfer {
+                    method: method.map(str::to_owned)
+                }
+            );
+            assert_eq!(preview.account_ending, None);
+            assert_eq!(preview.amount, "₹500");
+        }
+        let incoming = transaction_preview("NEFT of INR 500 credited to your A/c XX4321.").unwrap();
+        assert_eq!(incoming.kind, TransactionKind::Credit);
+        assert_eq!(incoming.account_ending.as_deref(), Some("4321"));
+    }
+
+    #[test]
     fn leaves_advisories_and_unclear_amounts_as_plain_sms() {
         for body in [
             "Your Avl Bal: INR 10,500.50.",
@@ -260,6 +332,13 @@ mod tests {
             "Your account has not been debited by Rs. 500.",
             "₹500 debited; ₹600 also debited.",
             "₹1,200 credited and debited.",
+            "Your NEFT of Rs 500 has not been credited to the beneficiary.",
+            "Your NEFT of Rs 500 will be credited to the beneficiary tomorrow.",
+            "IMPS ₹500 failed. Amount could not be credited to beneficiary.",
+            "The beneficiary account has not yet been credited with ₹500.",
+            "We will alert you once your NEFT of Rs 500 is credited to the beneficiary.",
+            "NEFT of Rs 500 pending. If credited to beneficiary, you will get an SMS.",
+            "NEFT ₹500 credited to beneficiary and then reversed.",
             "Avl Bal: INR 8,500.50. Your last transaction was credited.",
             "Your A/c XX4218 was debited. Avl balance for A/c XX4218 is INR 8,500.50.",
             "You spent Rs. 100.0000 on your card.",

@@ -165,7 +165,7 @@ internal fun IncomingSmsJournal.flushAndNotify(context: Context, keepRunning: ()
         runCatching {
             val otp = notice.otp?.let { OtpArrival(sms, it, notice.delivery) }
             PrivateMessageNotifications.post(context, otp = otp, sms = sms, transaction = notice.transaction,
-                ticket = notice.ticket, delivery = notice.delivery, missedCall = notice.missedCall)
+                ticket = notice.ticket, delivery = notice.delivery, call = notice.call)
         }
     }
 }

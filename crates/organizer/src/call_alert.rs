@@ -3,29 +3,43 @@ use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
 #[derive(uniffi::Record, Debug, PartialEq, Eq)]
-pub struct MissedCallPreview {
+pub struct CallPreview {
     pub caller: String,
-    pub year: Option<i32>,
-    pub month: i32,
-    pub day: i32,
-    pub hour: i32,
-    pub minute: i32,
+    pub event: CallEvent,
+}
+
+#[derive(uniffi::Enum, Debug, PartialEq, Eq)]
+pub enum CallEvent {
+    Available,
+    Missed {
+        year: Option<i32>,
+        month: i32,
+        day: i32,
+        hour: i32,
+        minute: i32,
+    },
 }
 
 // Networks put the caller in the body, or send the alert from the caller's own
 // number ("from me"). Match a complete alert, including the call's own time.
-const CALLER: &str = r"(?P<caller>me|\+?[0-9][0-9\x20-]{6,25}[0-9])";
+const PHONE: &str = r"\+?[0-9][0-9\x20-]{6,25}[0-9]";
 const CLOCK: &str =
     r"(?P<hour>[0-9]{1,2})[:.](?P<minute>[0-5][0-9])(?::[0-5][0-9])?(?:\s*(?P<period>am|pm))?";
 const DATE: &str = r"(?P<day>[0-9]{1,2})(?:st|nd|rd|th)?[-/ ](?P<month>[a-z]{3,9}|[0-9]{1,2})(?:[-/ ](?P<year>[0-9]{4}))?";
 const ISO_DATE: &str = r"(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})";
 
-static EVENT: LazyLock<Regex> = LazyLock::new(|| {
+static AVAILABLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)\A(?:dear\s+customer,\s*)?(?P<caller>{PHONE})\s+is\s+now\s+available\s+to\s+take\s+calls\.?\z"
+    )).unwrap()
+});
+
+static MISSED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"(?ixs)\A(?:dear\s+customer,\s*)?(?:missed\s+call\s+alert:\s*)?
         (?:you\s+(?:have\s+)?(?:a\s+|[1-9][0-9]{{0,3}}\s+)?missed\s+calls?
           |you\s+missed\s+(?:a|[1-9][0-9]{{0,3}})\s+calls?
-          |missed\s+calls?)\s+from\s+{CALLER}\s*\.?\s+
+          |missed\s+calls?)\s+from\s+(?P<caller>me|{PHONE})\s*\.?\s+
         (?:(?:the\s+)?last\s+(?:missed\s+)?call\s+(?:was\s+)?|called\s+)?
         (?P<when>.+?)\s*\.?
         (?:\s*thank\s*you,\s+team\s+jio\.?|\s*it\s+may\s+be\s+important\s+to\s+call\s+back\.|\s*no\s+message\s+was\s+left\.)?\z"
@@ -41,9 +55,24 @@ static TIMESTAMPS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     .map(|pattern| Regex::new(&format!(r"(?i)\A{pattern}\z")).unwrap())
 });
 
-pub(super) fn missed_call_preview(address: &str, body: &str) -> Option<MissedCallPreview> {
+pub(super) fn call_preview(address: &str, body: &str) -> Option<CallPreview> {
     let sender = registered_header(address).map_or(address.trim(), |(id, _)| id);
-    let event = EVENT.captures(body.trim())?;
+    let body = body.trim();
+    let (raw, event) = if let Some(alert) = AVAILABLE.captures(body) {
+        (alert.name("caller")?.as_str(), CallEvent::Available)
+    } else {
+        let alert = MISSED.captures(body)?;
+        (alert.name("caller")?.as_str(), missed_at(&alert["when"])?)
+    };
+    let caller = if raw.eq_ignore_ascii_case("me") {
+        phone_number(sender)?
+    } else {
+        verified_caller(sender, raw)?
+    };
+    Some(CallPreview { caller, event })
+}
+
+fn verified_caller(sender: &str, raw: &str) -> Option<String> {
     let local_format = ["MissedCall", "Missed Call", "MCA"]
         .iter()
         .any(|id| sender.eq_ignore_ascii_case(id));
@@ -53,28 +82,26 @@ pub(super) fn missed_call_preview(address: &str, body: &str) -> Option<MissedCal
     ]
     .iter()
     .any(|id| sender.eq_ignore_ascii_case(id));
-    let caller = if event["caller"].eq_ignore_ascii_case("me") {
-        phone_number(sender)?
+    // International MCA services can send a national number without a country code.
+    let caller = if local_format
+        && (8..=11).contains(&raw.len())
+        && raw.bytes().all(|digit| digit.is_ascii_digit())
+        && !raw.starts_with("00")
+    {
+        raw.to_owned()
     } else {
-        let raw = &event["caller"];
-        // International MCA services can send a national number without a country code.
-        let caller = if local_format
-            && (8..=11).contains(&raw.len())
-            && raw.bytes().all(|digit| digit.is_ascii_digit())
-            && !raw.starts_with("00")
-        {
-            raw.to_owned()
-        } else {
-            phone_number(raw)?
-        };
-        if !carrier && !local_format && phone_number(sender).as_deref() != Some(&caller) {
-            return None;
-        }
-        caller
+        phone_number(raw)?
     };
+    if !carrier && !local_format && phone_number(sender).as_deref() != Some(&caller) {
+        return None;
+    }
+    Some(caller)
+}
+
+fn missed_at(when: &str) -> Option<CallEvent> {
     let parts = TIMESTAMPS
         .iter()
-        .find_map(|pattern| pattern.captures(&event["when"]))?;
+        .find_map(|pattern| pattern.captures(when))?;
     let year = number(&parts, "year");
     let month = match number(&parts, "month") {
         Some(month) if year.is_some() => month,
@@ -91,8 +118,7 @@ pub(super) fn missed_call_preview(address: &str, body: &str) -> Option<MissedCal
     };
     let minute = number(&parts, "minute")?;
     // A yearless date may be February 29. Android resolves the year at receipt.
-    valid_date(year.unwrap_or(2000), month, day).then_some(MissedCallPreview {
-        caller,
+    valid_date(year.unwrap_or(2000), month, day).then_some(CallEvent::Missed {
         year,
         month,
         day,
@@ -168,6 +194,20 @@ mod tests {
     use crate::classification::{Category, arrival_notice};
 
     #[test]
+    fn availability_requires_a_matching_number_or_carrier_and_no_extra_instructions() {
+        let body = "Dear Customer, +919000000123 is now available to take calls.";
+        for sender in ["919000000123", "JD-JIOINF-S"] {
+            let call = arrival_notice(sender.into(), body.into()).call.unwrap();
+            assert_eq!(call.caller, "+919000000123");
+            assert_eq!(call.event, CallEvent::Available);
+        }
+        for sender in ["+919000000456", "AB-FKSHOP-S", "JD-JIOINF-P"] {
+            assert!(arrival_notice(sender.into(), body.into()).call.is_none());
+        }
+        assert!(call_preview("JD-JIOINF-S", &format!("{body} Call 9000000456.")).is_none());
+    }
+
+    #[test]
     fn jio_and_bsnl_keep_the_date_and_time_stated_in_the_sms() {
         let examples = [
             (
@@ -188,17 +228,18 @@ mod tests {
         ];
         for (address, body, date) in examples {
             let notice = arrival_notice(address.into(), body.into());
-            let preview = notice.missed_call.unwrap();
+            let preview = notice.call.unwrap();
             assert_eq!(preview.caller, "+919000000123");
+            let (year, month, day, hour, minute) = date;
             assert_eq!(
-                (
-                    preview.year.unwrap(),
-                    preview.month,
-                    preview.day,
-                    preview.hour,
-                    preview.minute
-                ),
-                date
+                preview.event,
+                CallEvent::Missed {
+                    year: Some(year),
+                    month,
+                    day,
+                    hour,
+                    minute
+                }
             );
         }
     }
@@ -208,18 +249,20 @@ mod tests {
         let body = "You missed a call from me at 11.43 am on 13th March";
         let notice = arrival_notice("+919000000123".into(), body.into());
         assert_eq!(
-            notice.missed_call,
-            Some(MissedCallPreview {
+            notice.call,
+            Some(CallPreview {
                 caller: "+919000000123".into(),
-                year: None,
-                month: 3,
-                day: 13,
-                hour: 11,
-                minute: 43,
+                event: CallEvent::Missed {
+                    year: None,
+                    month: 3,
+                    day: 13,
+                    hour: 11,
+                    minute: 43
+                },
             })
         );
-        assert!(missed_call_preview("VM-ViCARE-S", body).is_none());
-        assert!(missed_call_preview("121", body).is_none());
+        assert!(call_preview("VM-ViCARE-S", body).is_none());
+        assert!(call_preview("121", body).is_none());
     }
 
     #[test]
@@ -258,14 +301,16 @@ mod tests {
         ] {
             let notice = arrival_notice(address.into(), body.into());
             assert_eq!(
-                notice.missed_call,
-                Some(MissedCallPreview {
+                notice.call,
+                Some(CallPreview {
                     caller: caller.into(),
-                    year: Some(2022),
-                    month: 2,
-                    day: 19,
-                    hour: 10,
-                    minute: 52,
+                    event: CallEvent::Missed {
+                        year: Some(2022),
+                        month: 2,
+                        day: 19,
+                        hour: 10,
+                        minute: 52
+                    },
                 }),
                 "{address}"
             );
@@ -275,8 +320,8 @@ mod tests {
     #[test]
     fn skips_unverified_senders_incomplete_notices_and_ambiguous_callers() {
         let jio = "Dear Customer, You have a missed call from +919000000123 at 01:00 pm on 20-April-2021. Thank you, Team Jio";
-        assert!(missed_call_preview("+919000000456", jio).is_none());
-        assert!(missed_call_preview("AB-FKSHOP-S", jio).is_none());
+        assert!(call_preview("+919000000456", jio).is_none());
+        assert!(call_preview("AB-FKSHOP-S", jio).is_none());
         for body in [
             "You have missed calls. Check the Airtel app to see who called you.",
             "You missed a call from 9000000123 on 19/02/2022 at 10:52AM. Pay to call back.",
@@ -284,7 +329,7 @@ mod tests {
             "You missed a call from 9000000123 on 19/02/2022 at 10:52AM. Call 9000000456.",
             "Your missed call alert service for 9000000123 was activated on 19/02/2022 at 10:52AM.",
         ] {
-            assert!(missed_call_preview("AD-AIRMIS-S", body).is_none(), "{body}");
+            assert!(call_preview("AD-AIRMIS-S", body).is_none(), "{body}");
         }
         for body in [
             jio.replace("on 20-April-2021", "today"),
@@ -297,13 +342,10 @@ mod tests {
             "Your missed call alert service is enabled. Call +919000000123 to change settings."
                 .into(),
         ] {
-            assert!(
-                missed_call_preview("JD-JIOINF-S", &body).is_none(),
-                "{body}"
-            );
+            assert!(call_preview("JD-JIOINF-S", &body).is_none(), "{body}");
         }
         let promoted = arrival_notice("JD-JIOINF-P".into(), jio.into());
         assert_eq!(promoted.category, Category::Promotions);
-        assert!(promoted.missed_call.is_none());
+        assert!(promoted.call.is_none());
     }
 }

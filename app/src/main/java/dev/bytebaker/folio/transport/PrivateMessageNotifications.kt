@@ -32,8 +32,9 @@ import java.time.MonthDay
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import uniffi.organizer.CallEvent
+import uniffi.organizer.CallPreview
 import uniffi.organizer.DeliveryPreview
-import uniffi.organizer.MissedCallPreview
 import uniffi.organizer.TicketKind
 import uniffi.organizer.TicketPreview
 import uniffi.organizer.TransactionKind
@@ -63,12 +64,13 @@ internal object PrivateMessageNotifications {
         val title: String,
         val text: String,
         val publicTitle: String = "New message",
-        val courierPhone: String? = null,
+        val dialNumber: String? = null,
+        val dialLabel: String = "Call",
     )
 
     fun post(context: Context, otp: OtpArrival? = null, sms: SmsArrival? = otp?.sms,
         transaction: TransactionPreview? = null, ticket: TicketPreview? = null, delivery: DeliveryPreview? = otp?.delivery,
-        missedCall: MissedCallPreview? = null) {
+        call: CallPreview? = null) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -81,25 +83,21 @@ internal object PrivateMessageNotifications {
         }
         fun hideCaller(caller: String) = privacy.hidePreview(caller) || context.isBlockedSender(caller) ||
             context.isLockedArchiveSender(caller)
-        val callerName = missedCall?.caller?.takeUnless(::hideCaller)?.let { caller ->
+        val callerName = call?.caller?.takeUnless(::hideCaller)?.let { caller ->
             if (caller == sms?.address) sender else context.smsSenderName(caller)
         }
         synchronized(this) {
             if (privacy.silent || (sms != null && context.isBlockedSender(sms.address))) return
             val visibleSms = sms?.takeUnless { context.isLockedArchiveSender(it.address) }
             val hidePreview = visibleSms != null && (privacy.hidePreview(visibleSms.address) ||
-                missedCall?.caller?.let(::hideCaller) == true)
+                call?.caller?.let(::hideCaller) == true)
             val visibleOtp = otp?.takeIf { visibleSms != null && !hidePreview }
             val slot = Slot(sms?.let { senderTag(context, it.address) }, if (visibleOtp == null) ID else OTP_ID)
             val key = visibleSms?.notificationKey()?.toString()
             val summary = if (visibleSms != null && !hidePreview) {
                 delivery?.summary(visibleSms.address, sender.takeIf { visibleOtp != null }) ?: ticket?.summary() ?: transaction?.let {
                     Summary(it.compactTitle(), it.compactDetails(businessSenderName(visibleSms.address) ?: sender))
-                } ?: missedCall?.let { call ->
-                    call.notificationTime(context, visibleSms.received)?.let { time ->
-                        Summary("${callerName ?: call.caller} tried to call you", time, "Missed call")
-                    }
-                }
+                } ?: call?.summary(context, visibleSms.received, callerName ?: call.caller)
             } else null
             manager.notify(slot.tag, slot.id, buildNotice(context, manager, sms, visibleSms, visibleOtp, sender, key, hidePreview, summary))
             rememberPost(slot, key)
@@ -171,13 +169,21 @@ internal object PrivateMessageNotifications {
                 .setStyle(Notification.DecoratedCustomViewStyle())
                 .setTimeoutAfter(5 * 60_000L)
         }
-        summary?.courierPhone?.let { phone ->
+        summary?.dialNumber?.let { phone ->
             val dial = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null))
             val call = PendingIntent.getActivity(context, ID, dial, PendingIntent.FLAG_IMMUTABLE)
-            notice.addAction(action("Call courier", call))
+            notice.addAction(action(summary.dialLabel, call))
         }
         return notice.build()
     }
+
+    private fun CallPreview.summary(context: Context, received: Long, name: String): Summary? =
+        when (val status = event) {
+            CallEvent.Available -> Summary(name, "Available to take calls now", "Call alert", caller)
+            is CallEvent.Missed -> status.notificationTime(context, received)?.let { time ->
+                Summary("$name tried to call you", time, "Missed call")
+            }
+        }
 
     private fun DeliveryPreview.summary(address: String, fallbackSender: String?): Summary {
         val status = if (outForDelivery) "Out for delivery" else "Delivery code"
@@ -189,16 +195,17 @@ internal object PrivateMessageNotifications {
             phone?.let { "Courier $it" },
         ).joinToString(" · ")
         val publicTitle = if (outForDelivery) status else "Delivery update"
-        return Summary(title, details, publicTitle, phone)
+        return Summary(title, details, publicTitle, phone, "Call courier")
     }
 
-    private fun TransactionPreview.compactTitle() = when (kind) {
-        TransactionKind.DEBIT -> "$amount debited"
-        TransactionKind.CREDIT -> "$amount credited"
-        TransactionKind.REFUND -> "$amount refunded"
-        TransactionKind.PAYMENT -> "$amount · Payment confirmed"
-        TransactionKind.FAILED -> "$amount · Payment failed"
-        TransactionKind.BILL_DUE -> dueDate?.let { "$amount due · $it" } ?: "$amount due"
+    private fun TransactionPreview.compactTitle() = when (val event = kind) {
+        TransactionKind.Debit -> "$amount debited"
+        TransactionKind.Credit -> "$amount credited"
+        is TransactionKind.Transfer -> "$amount · ${event.method ?: "Transfer"} successful"
+        TransactionKind.Refund -> "$amount refunded"
+        TransactionKind.Payment -> "$amount · Payment confirmed"
+        TransactionKind.Failed -> "$amount · Payment failed"
+        TransactionKind.BillDue -> dueDate?.let { "$amount due · $it" } ?: "$amount due"
     }
 
     private fun TransactionPreview.compactDetails(sender: String?) = listOfNotNull(
@@ -315,7 +322,7 @@ internal object PrivateMessageNotifications {
     }
 }
 
-internal fun MissedCallPreview.notificationTime(context: Context, received: Long, today: LocalDate = LocalDate.now()): String? {
+internal fun CallEvent.Missed.notificationTime(context: Context, received: Long, today: LocalDate = LocalDate.now()): String? {
     val event = MonthDay.of(month, day)
     // A yearless Dec 31 alert delivered on Jan 1 belongs to the preceding year.
     val eventYear = year ?: run {

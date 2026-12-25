@@ -50,6 +50,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowNotificationManager
+import uniffi.organizer.CallEvent
 import uniffi.organizer.Mailbox
 import uniffi.organizer.PhoneSms
 import uniffi.organizer.arrivalNotice
@@ -63,6 +64,14 @@ class IncomingSmsTest {
 
     private fun ShadowNotificationManager.message(id: Int, sender: String = "+1234"): Notification? =
         getNotification(PrivateMessageNotifications.senderTag(app, sender), id)
+
+    private fun IncomingSmsJournal.receive(key: String, sender: String, body: String,
+        id: Int = PrivateMessageNotifications.ID): Notification {
+        enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
+        flushAndNotify(app)
+        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
+        return requireNotNull(notices.message(id, sender))
+    }
 
     // 3GPP SMS-DELIVER, international sender +1234, UCS-2, concatenation reference 0x32.
     private fun pdu(part: Int, text: String): ByteArray {
@@ -201,7 +210,6 @@ class IncomingSmsTest {
         Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "24")
         val contacts = ContactProvider().apply { people = listOf(Person(8, "Mira", "+919000000123", null)) }
         ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, contacts)
-        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
         val sender = "BT-MCALRT-S"
         val today = LocalDate.now()
         val older = today.minusDays(3)
@@ -211,9 +219,7 @@ class IncomingSmsTest {
             IncomingSmsJournal(app).use { journal ->
                 fun receive(day: LocalDate, key: String = day.toString()): Pair<String, Notification> {
                     val body = "You have 1 missed call from +919000000123 latest by $day 20:25:53."
-                    journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
-                    journal.flushAndNotify(app)
-                    return body to requireNotNull(notices.message(PrivateMessageNotifications.ID, sender))
+                    return body to journal.receive(key, sender, body)
                 }
 
                 val (body, saved) = receive(today)
@@ -241,23 +247,58 @@ class IncomingSmsTest {
         }
     }
 
+    @Test fun availabilityAlertsShowWhoCanBeCalledAndRespectCallerPrivacy() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_CONTACTS)
+        val caller = "+919000000123"
+        val body = "Dear Customer, $caller is now available to take calls."
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, ContactProvider().apply {
+            people = listOf(Person(8, "Mira", caller, null))
+        })
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                val saved = journal.receive("saved", "919000000123", body)
+                assertEquals("Mira", saved.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("Available to take calls now", saved.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals(body, saved.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                assertEquals("Call alert", saved.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals(listOf("Mark as read", "Delete", "Call"), saved.actions.map { it.title.toString() })
+                val dial = shadowOf(saved.actions.last().actionIntent).savedIntent
+                assertEquals(Intent.ACTION_DIAL, dial.action)
+                assertEquals(caller, dial.data?.schemeSpecificPart)
+
+                shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
+                assertEquals(caller, journal.receive("unknown", "JD-JIOINF-S", body).extras.getCharSequence(Notification.EXTRA_TITLE))
+                val privacy = NotificationPrivacy(app)
+                assertTrue(privacy.addNumber(caller))
+                privacy.setAudience(PreviewAudience.EXCEPT)
+                val hidden = journal.receive("hidden", "AD-AIRALT-S", body)
+                assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                assertTrue(hidden.actions.none { it.title == "Call" })
+            }
+        }
+    }
+
     @Test fun yearlessVodafoneAlertUsesCallerAddressAndReceiptDateEvenOnReplay() {
         Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "24")
         val caller = "+919000000123"
         val body = "You missed a call from me at 11.43 pm on 31st December"
-        val call = requireNotNull(arrivalNotice(caller, body).missedCall)
+        val call = requireNotNull(arrivalNotice(caller, body).call)
+        val missed = call.event as CallEvent.Missed
         val january = LocalDate.of(2026, 1, 1)
         val receipt = january.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        assertEquals("Yesterday at 23:43", call.notificationTime(app, receipt, january))
+        assertEquals("Yesterday at 23:43", missed.notificationTime(app, receipt, january))
         val format = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(app.resources.configuration.locales[0])
         assertEquals("${january.minusDays(1).format(format)} at 23:43",
-            call.notificationTime(app, receipt, january.plusYears(1)))
-        assertNull(call.copy(month = 2, day = 29).notificationTime(app, receipt, january))
+            missed.notificationTime(app, receipt, january.plusYears(1)))
+        assertNull(missed.copy(month = 2, day = 29).notificationTime(app, receipt, january))
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_CONTACTS)
         ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, ContactProvider().apply {
             people = listOf(Person(8, "Mira", caller, null))
         })
-        PrivateMessageNotifications.post(app, sms = SmsArrival(1, receipt, caller, body), missedCall = call)
+        PrivateMessageNotifications.post(app, sms = SmsArrival(1, receipt, caller, body), call = call)
         val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
         val card = requireNotNull(notifications.message(PrivateMessageNotifications.ID, caller))
         assertEquals("Mira tried to call you", card.extras.getCharSequence(Notification.EXTRA_TITLE))
@@ -298,6 +339,26 @@ class IncomingSmsTest {
         }
     }
 
+    @Test fun sbiDistinguishesBeneficiaryConfirmationFromMoneyReceived() {
+        shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val sender = "JD-SBIPSG-S"
+        ReceivingProvider().use { provider ->
+            ShadowContentResolver.registerProviderInternal("sms", provider)
+            IncomingSmsJournal(app).use { journal ->
+                val body = "Dear Customer, Your NEFT of Rs 12,345.00 with UTR SBIN123456789 DTD 24/12/2026 " +
+                    "credited to Beneficiary AC NO. XX4321 at EXAM0000123 on 24/12/2026 at 02:10 PM.-SBI"
+                val sent = journal.receive("sent", sender, body)
+                assertEquals("₹12,345.00 · NEFT successful", sent.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("State Bank of India", sent.extras.getCharSequence(Notification.EXTRA_TEXT))
+                assertEquals(body, sent.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+                val incoming = journal.receive("incoming", sender, "NEFT of Rs 500 credited to your A/c XX4218.-SBI")
+                assertEquals("₹500 credited", incoming.extras.getCharSequence(Notification.EXTRA_TITLE))
+                assertEquals("State Bank of India · ••4218", incoming.extras.getCharSequence(Notification.EXTRA_TEXT))
+            }
+        }
+    }
+
     @Test fun expandedMessageKeepsTextBeyondTheCompactPreview() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val body = "First line.\n" + "A line in a long message.\n".repeat(24) + "Last line."
@@ -335,27 +396,20 @@ class IncomingSmsTest {
     @Test fun railAlertsSummarizeTicketsAndRedactTravelDetailsOnTheLockScreen() {
         shadowOf(app.getSystemService(RoleManager::class.java)).addHeldRole(RoleManager.ROLE_SMS)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val notices = shadowOf(app.getSystemService(NotificationManager::class.java))
         val booking = "PNR-0123456789\nTrn:12345 Dt:28-12-26 Dep.Time-07:05 Hrs. " +
             "Frm ABC to XYZ Cls:3A P1-B2,21"
         val cancellation = "PNR 0123456789 ticket cancelled. Amt 1,250.50 will be refunded within 3-7 days."
         ReceivingProvider().use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             IncomingSmsJournal(app).use { journal ->
-                fun receive(key: String, sender: String, body: String): Notification {
-                    journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
-                    journal.flushAndNotify(app)
-                    return requireNotNull(notices.message(PrivateMessageNotifications.ID, sender))
-                }
-
-                val booked = receive("rail-booked", "AX-IRSMSA-S", booking)
+                val booked = journal.receive("rail-booked", "AX-IRSMSA-S", booking)
                 assertEquals("Ticket booked · ABC → XYZ", booked.extras.getCharSequence(Notification.EXTRA_TITLE))
                 assertEquals("28-12-26 07:05 · Train 12345 · B2/21 · PNR 0123456789",
                     booked.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals("AX-IRSMSA-S", booked.extras.getCharSequence(Notification.EXTRA_TITLE_BIG))
                 assertEquals(booking, booked.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
 
-                val cancelled = receive("rail-cancelled", "AX-IRCTCI-S", cancellation)
+                val cancelled = journal.receive("rail-cancelled", "AX-IRCTCI-S", cancellation)
                 assertEquals("Ticket cancelled · Refund 1,250.50", cancelled.extras.getCharSequence(Notification.EXTRA_TITLE))
                 assertEquals("PNR 0123456789", cancelled.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals(cancellation, cancelled.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
@@ -369,7 +423,7 @@ class IncomingSmsTest {
                 }
 
                 NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
-                val hidden = receive("rail-hidden", "AX-IRSMSA-S", booking)
+                val hidden = journal.receive("rail-hidden", "AX-IRSMSA-S", booking)
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
                 assertEquals("New message", hidden.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
@@ -388,13 +442,7 @@ class IncomingSmsTest {
         ReceivingProvider().use { provider ->
             ShadowContentResolver.registerProviderInternal("sms", provider)
             IncomingSmsJournal(app).use { journal ->
-                fun receive(key: String, sender: String, body: String, id: Int = PrivateMessageNotifications.ID): Notification {
-                    journal.enqueue(ReceivedSms(key, sender, body, 1, 9, 0, null), 2)
-                    journal.flushAndNotify(app)
-                    return requireNotNull(notices.message(id, sender))
-                }
-
-                val packageAlert = receive("courier-flipkart", "AX-FLPKRT-S", flipkart)
+                val packageAlert = journal.receive("courier-flipkart", "AX-FLPKRT-S", flipkart)
                 assertEquals("Out for delivery · Flipkart", packageAlert.extras.getCharSequence(Notification.EXTRA_TITLE))
                 assertEquals("Cotton bath mat · via Ekart · Courier 07500001234",
                     packageAlert.extras.getCharSequence(Notification.EXTRA_TEXT))
@@ -407,7 +455,7 @@ class IncomingSmsTest {
                 assertEquals(Intent.ACTION_DIAL, dial.action)
                 assertEquals("tel:07500001234", dial.data.toString())
 
-                val codeAlert = receive("courier-code", "AX-DLHVRY-S", delhivery, PrivateMessageNotifications.OTP_ID)
+                val codeAlert = journal.receive("courier-code", "AX-DLHVRY-S", delhivery, PrivateMessageNotifications.OTP_ID)
                 val compact = codeAlert.contentView.apply(app, FrameLayout(app))
                 assertEquals("Out for delivery · PharmEasy",
                     compact.findViewById<TextView>(R.id.otp_notification_sender).text.toString())
@@ -432,7 +480,7 @@ class IncomingSmsTest {
                 }
 
                 NotificationPrivacy(app).setAudience(PreviewAudience.NOBODY)
-                val hidden = receive("courier-hidden", "AX-DLHVRY-S", delhivery)
+                val hidden = journal.receive("courier-hidden", "AX-DLHVRY-S", delhivery)
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_TEXT))
                 assertEquals("Open inbox to see", hidden.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
                 assertEquals(listOf("Mark as read", "Delete"), hidden.actions.map { it.title.toString() })
